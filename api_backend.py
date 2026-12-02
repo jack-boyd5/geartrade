@@ -11,6 +11,9 @@ Environment:
   UPLOAD_DIR       where car photos are stored (default ./uploads). On a host,
                    point this at a persistent volume or photos vanish on redeploy.
   ALLOWED_ORIGINS  comma-separated extra origins allowed to call the API
+  ADMIN_USERNAMES  comma-separated usernames that can open /admin to review
+                   reports and support requests
+  SUPPORT_EMAIL    contact address shown on /support (optional)
   PORT             port to listen on (default 8000)
 """
 import os
@@ -25,6 +28,7 @@ from math import radians, sin, cos, sqrt, atan2
 
 import psycopg2
 import psycopg2.extras
+from better_profanity import profanity
 from fastapi import FastAPI, HTTPException, Depends, status, UploadFile, File, Form, WebSocket, WebSocketDisconnect, Header
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -39,6 +43,18 @@ UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR / "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 ALLOWED_PHOTO_EXTS = {"jpg", "jpeg", "png", "webp", "gif", "heic"}
+ADMIN_USERNAMES = {u.strip().lower() for u in os.environ.get("ADMIN_USERNAMES", "").split(",") if u.strip()}
+SUPPORT_EMAIL = os.environ.get("SUPPORT_EMAIL", "").strip()
+PAGES_DIR = BASE_DIR / "pages"
+
+# Content filter for anything users write (listings, bios, messages).
+# Mild car-talk words are allowed; slurs and strong profanity are refused.
+profanity.load_censor_words(whitelist_words=["ass", "badass", "hell", "damn", "crap", "bitchin"])
+
+def check_text(*values):
+    for v in values:
+        if v and profanity.contains_profanity(str(v)):
+            raise HTTPException(status_code=400, detail="That contains language that isn't allowed on GearTrade. Please reword it.")
 
 app = FastAPI(title="GearTrade API", version="2.0.0")
 
@@ -189,6 +205,42 @@ def init_database():
     # Buyers can connect without a car of their own, so a match may have one car
     cursor.execute("ALTER TABLE matches ALTER COLUMN car1_id DROP NOT NULL")
     cursor.execute("ALTER TABLE matches ALTER COLUMN car2_id DROP NOT NULL")
+    cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN DEFAULT FALSE")
+    cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMP")
+    # Moderation: blocks, reports, support requests
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS blocks (
+            blocker_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+            blocked_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (blocker_id, blocked_id)
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS reports (
+            id SERIAL PRIMARY KEY,
+            reporter_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            reported_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+            target_type TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            details TEXT,
+            status TEXT DEFAULT 'open',
+            resolution TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            resolved_at TIMESTAMP
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS support_requests (
+            id SERIAL PRIMARY KEY,
+            user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            email TEXT NOT NULL,
+            message TEXT NOT NULL,
+            handled BOOLEAN DEFAULT FALSE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(session_token)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(sender_id, receiver_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_cars_owner ON cars(owner_id)")
@@ -213,6 +265,7 @@ class UserSignup(BaseModel):
     password: str = Field(min_length=8, max_length=128)
 
     account_type: str = "individual"
+    accept_terms: bool = False
 
     @field_validator("account_type")
     @classmethod
@@ -291,6 +344,32 @@ class SwipeAction(BaseModel):
             raise ValueError("intent must be buy or trade")
         return v
 
+class AccountDelete(BaseModel):
+    password: str
+
+class ReportCreate(BaseModel):
+    target_type: str          # 'car', 'user' or 'message'
+    target_id: int
+    reason: str = Field(min_length=1, max_length=60)
+    details: Optional[str] = Field(None, max_length=1000)
+
+    @field_validator("target_type")
+    @classmethod
+    def _tt_ok(cls, v):
+        if v not in ("car", "user", "message"):
+            raise ValueError("target_type must be car, user or message")
+        return v
+
+class BlockCreate(BaseModel):
+    user_id: int
+
+class SupportCreate(BaseModel):
+    email: EmailStr
+    message: str = Field(min_length=5, max_length=3000)
+
+class ReportResolve(BaseModel):
+    action: str   # dismiss | remove_car | delete_message | suspend_user
+
 class MessageSend(BaseModel):
     receiver_id: int
     content: str = Field(min_length=1, max_length=2000)
@@ -330,9 +409,11 @@ async def get_current_user(authorization: str = Header(None)) -> int:
     db = get_db()
     cursor = db.cursor()
     cursor.execute("""
-        SELECT user_id FROM sessions 
-        WHERE session_token = %s
-        AND created_at + INTERVAL '7 days' > NOW()
+        SELECT s.user_id FROM sessions s
+        JOIN users u ON u.id = s.user_id
+        WHERE s.session_token = %s
+        AND s.created_at + INTERVAL '7 days' > NOW()
+        AND COALESCE(u.is_suspended, FALSE) = FALSE
     """, (token,))
     
     result = cursor.fetchone()
@@ -342,6 +423,33 @@ async def get_current_user(authorization: str = Header(None)) -> int:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
     
     return result['user_id']
+
+def is_admin(cursor, user_id: int) -> bool:
+    if not ADMIN_USERNAMES:
+        return False
+    cursor.execute("SELECT username FROM users WHERE id = %s", (user_id,))
+    row = cursor.fetchone()
+    return bool(row) and row['username'].lower() in ADMIN_USERNAMES
+
+async def require_admin(user_id: int = Depends(get_current_user)) -> int:
+    db = get_db()
+    ok = is_admin(db.cursor(), user_id)
+    db.close()
+    if not ok:
+        raise HTTPException(status_code=403, detail="Admins only")
+    return user_id
+
+def is_blocked(cursor, a: int, b: int) -> bool:
+    """True if either user has blocked the other."""
+    cursor.execute("""
+        SELECT 1 FROM blocks
+        WHERE (blocker_id = %s AND blocked_id = %s) OR (blocker_id = %s AND blocked_id = %s)
+    """, (a, b, b, a))
+    return cursor.fetchone() is not None
+
+# Hides a user's content from someone who blocked them / was blocked by them
+NOT_BLOCKED_SQL = """NOT EXISTS (SELECT 1 FROM blocks b
+    WHERE (b.blocker_id = %s AND b.blocked_id = {other}) OR (b.blocker_id = {other} AND b.blocked_id = %s))"""
 
 # ============== UTILITIES ==============
 
@@ -375,14 +483,17 @@ async def health():
 @app.post("/api/auth/signup")
 async def signup(user: UserSignup):
     """Create new user account"""
+    if not user.accept_terms:
+        raise HTTPException(status_code=400, detail="Please agree to the Terms of Service to create an account.")
+    check_text(user.username, user.bio, user.location)
     db = get_db()
     cursor = db.cursor()
     
     try:
         password_hash = hash_password(user.password)
         cursor.execute("""
-            INSERT INTO users (username, email, password_hash, location, latitude, longitude, bio, account_type)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+            INSERT INTO users (username, email, password_hash, location, latitude, longitude, bio, account_type, terms_accepted_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW()) RETURNING id
         """, (user.username, user.email, password_hash, user.location, user.latitude, user.longitude, user.bio, user.account_type))
         
         user_id = cursor.fetchone()['id']
@@ -415,12 +526,15 @@ async def login(credentials: UserLogin):
     cursor = db.cursor()
     
     cursor.execute("""
-        SELECT id, username, password_hash 
+        SELECT id, username, password_hash, COALESCE(is_suspended, FALSE) AS is_suspended
         FROM users 
         WHERE username = %s
     """, (credentials.username,))
     
     user = cursor.fetchone()
+    if user and user['is_suspended']:
+        db.close()
+        raise HTTPException(status_code=403, detail="This account has been suspended for breaking the Terms of Service. Contact support if you think this is a mistake.")
     
     if not user or not verify_password(credentials.password, user['password_hash']):
         db.close()
@@ -472,16 +586,18 @@ async def get_me(user_id: int = Depends(get_current_user)):
     """, (user_id,))
     
     user = cursor.fetchone()
+    admin = is_admin(cursor, user_id) if user else False
     db.close()
     
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    return dict(user)
+    return {**dict(user), "is_admin": admin}
 
 @app.put("/api/auth/me")
 async def update_me(updates: UserUpdate, user_id: int = Depends(get_current_user)):
     """Update current user profile"""
+    check_text(updates.bio, updates.location)
     db = get_db()
     cursor = db.cursor()
     
@@ -538,6 +654,7 @@ async def get_marketplace(
     if not include_rejected:
         exclusion_clause = "AND c.id NOT IN (SELECT car_id FROM dismissals WHERE user_id = %s)"
     
+    not_blocked = NOT_BLOCKED_SQL.format(other="c.owner_id")
     # Get cars
     query = f"""
         SELECT 
@@ -554,6 +671,8 @@ async def get_marketplace(
         JOIN users u ON c.owner_id = u.id
         WHERE c.is_active = TRUE
         AND c.owner_id != %s
+        AND COALESCE(u.is_suspended, FALSE) = FALSE
+        AND {not_blocked}
         AND c.id NOT IN (SELECT car_id FROM likes WHERE user_id = %s)
         {exclusion_clause}
         ORDER BY 
@@ -562,7 +681,7 @@ async def get_marketplace(
         LIMIT 100
     """
     
-    params = (user_id, user_id, user_id) if not include_rejected else (user_id, user_id)
+    params = (user_id, user_id, user_id, user_id, user_id) if not include_rejected else (user_id, user_id, user_id, user_id)
     cursor.execute(query, params)
     
     cars = [dict(row) for row in cursor.fetchall()]
@@ -591,6 +710,9 @@ async def get_marketplace(
         # Add dealer badge flag
         car['is_dealer'] = car['owner_account_type'] == 'dealer'
         
+        # Coordinates are only used here for distance; never sent to other users
+        car.pop('owner_latitude', None)
+        car.pop('owner_longitude', None)
         filtered_cars.append(car)
     
     # Sort by distance if available
@@ -636,6 +758,7 @@ async def get_my_garage(user_id: int = Depends(get_current_user)):
 @app.post("/api/cars")
 async def create_car(car: CarCreate, user_id: int = Depends(get_current_user)):
     """Create new car listing"""
+    check_text(car.make, car.model, car.condition, car.description)
     db = get_db()
     cursor = db.cursor()
     
@@ -654,6 +777,7 @@ async def create_car(car: CarCreate, user_id: int = Depends(get_current_user)):
 @app.put("/api/cars/{car_id}")
 async def update_car(car_id: int, updates: CarUpdate, user_id: int = Depends(get_current_user)):
     """Update car listing"""
+    check_text(updates.make, updates.model, updates.condition, updates.description)
     db = get_db()
     cursor = db.cursor()
     
@@ -782,6 +906,9 @@ async def swipe(swipe: SwipeAction, user_id: int = Depends(get_current_user)):
     if owner_id == user_id:
         db.close()
         raise HTTPException(status_code=400, detail="You can't swipe on your own car")
+    if is_blocked(cursor, user_id, owner_id):
+        db.close()
+        raise HTTPException(status_code=404, detail="Car not found")
     
     if swipe.action == 'like':
         cursor.execute("""
@@ -882,12 +1009,15 @@ async def get_matches(user_id: int = Depends(get_current_user)):
             WHERE %s IN (m.user1_id, m.user2_id)
         ) AS base
         JOIN users u ON u.id = base.matched_user_id
+            AND COALESCE(u.is_suspended, FALSE) = FALSE
+            AND NOT EXISTS (SELECT 1 FROM blocks b
+                WHERE (b.blocker_id = %s AND b.blocked_id = u.id) OR (b.blocker_id = u.id AND b.blocked_id = %s))
         LEFT JOIN cars c ON c.id = base.their_car_id
         LEFT JOIN cars mc ON mc.id = base.my_car_id
         LEFT JOIN likes my_like ON my_like.user_id = %s AND my_like.car_id = base.their_car_id
         LEFT JOIN likes their_like ON their_like.user_id = base.matched_user_id AND their_like.car_id = base.my_car_id
         ORDER BY base.matched_at DESC
-    """, (user_id, user_id, user_id, user_id, user_id, user_id))
+    """, (user_id, user_id, user_id, user_id, user_id, user_id, user_id, user_id))
     
     matches = [dict(row) for row in cursor.fetchall()]
     
@@ -953,6 +1083,10 @@ async def send_message(message: MessageSend, user_id: int = Depends(get_current_
     if not cursor.fetchone():
         db.close()
         raise HTTPException(status_code=403, detail="Not matched with this user")
+    if is_blocked(cursor, user_id, message.receiver_id):
+        db.close()
+        raise HTTPException(status_code=403, detail="You can't message this user")
+    check_text(message.content)
     
     cursor.execute("""
         INSERT INTO messages (sender_id, receiver_id, content)
@@ -995,9 +1129,10 @@ async def websocket_chat(websocket: WebSocket, token: str):
     db = get_db()
     cursor = db.cursor()
     cursor.execute("""
-        SELECT user_id FROM sessions 
-        WHERE session_token = %s
-        AND created_at + INTERVAL '7 days' > NOW()
+        SELECT s.user_id FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.session_token = %s
+        AND s.created_at + INTERVAL '7 days' > NOW()
+        AND COALESCE(u.is_suspended, FALSE) = FALSE
     """, (token,))
     result = cursor.fetchone()
     db.close()
@@ -1025,9 +1160,13 @@ async def websocket_chat(websocket: WebSocket, token: str):
                     SELECT id FROM matches
                     WHERE %s IN (user1_id, user2_id) AND %s IN (user1_id, user2_id)
                 """, (user_id, receiver_id))
-                if not cursor.fetchone():
+                if not cursor.fetchone() or is_blocked(cursor, user_id, receiver_id):
                     db.close()
                     await websocket.send_json({'type': 'error', 'detail': 'Not matched with this user'})
+                    continue
+                if profanity.contains_profanity(content):
+                    db.close()
+                    await websocket.send_json({'type': 'error', 'detail': "That contains language that isn't allowed on GearTrade. Please reword it."})
                     continue
                 data = {**data, 'content': content}
                 cursor.execute("""
@@ -1136,7 +1275,7 @@ async def get_user_profile(username: str, user_id: int = Depends(get_current_use
     cursor.execute("""
         SELECT id, username, location, bio, account_type, created_at
         FROM users
-        WHERE username = %s
+        WHERE username = %s AND COALESCE(is_suspended, FALSE) = FALSE
     """, (username,))
     
     user = cursor.fetchone()
@@ -1192,6 +1331,260 @@ async def get_user_profile(username: str, user_id: int = Depends(get_current_use
             "total_views": total_views
         }
     }
+
+
+# ============== ACCOUNT DELETION ==============
+
+@app.delete("/api/auth/me")
+async def delete_account(body: AccountDelete, user_id: int = Depends(get_current_user)):
+    """Permanently delete the signed-in account and everything it owns.
+
+    Required by the App Store (guideline 5.1.1(v)). Asks for the password so an
+    unattended phone can't be used to wipe someone's account.
+    """
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("SELECT password_hash FROM users WHERE id = %s", (user_id,))
+    row = cursor.fetchone()
+    if not row or not verify_password(body.password, row['password_hash']):
+        db.close()
+        raise HTTPException(status_code=401, detail="That password isn't right.")
+
+    cursor.execute("SELECT id FROM cars WHERE owner_id = %s", (user_id,))
+    car_ids = [r['id'] for r in cursor.fetchall()]
+    photo_paths = []
+    if car_ids:
+        cursor.execute("SELECT photo_path FROM car_photos WHERE car_id = ANY(%s)", (car_ids,))
+        photo_paths = [r['photo_path'] for r in cursor.fetchall()]
+
+    # Explicit deletes (older databases may lack ON DELETE CASCADE)
+    cursor.execute("DELETE FROM messages WHERE sender_id = %s OR receiver_id = %s", (user_id, user_id))
+    cursor.execute("DELETE FROM matches WHERE user1_id = %s OR user2_id = %s", (user_id, user_id))
+    if car_ids:
+        cursor.execute("DELETE FROM matches WHERE car1_id = ANY(%s) OR car2_id = ANY(%s)", (car_ids, car_ids))
+        cursor.execute("DELETE FROM likes WHERE car_id = ANY(%s)", (car_ids,))
+        cursor.execute("DELETE FROM dismissals WHERE car_id = ANY(%s)", (car_ids,))
+        cursor.execute("DELETE FROM car_photos WHERE car_id = ANY(%s)", (car_ids,))
+    cursor.execute("DELETE FROM likes WHERE user_id = %s", (user_id,))
+    cursor.execute("DELETE FROM dismissals WHERE user_id = %s", (user_id,))
+    cursor.execute("DELETE FROM cars WHERE owner_id = %s", (user_id,))
+    cursor.execute("DELETE FROM blocks WHERE blocker_id = %s OR blocked_id = %s", (user_id, user_id))
+    cursor.execute("UPDATE reports SET reporter_id = NULL WHERE reporter_id = %s", (user_id,))
+    cursor.execute("DELETE FROM reports WHERE reported_user_id = %s", (user_id,))
+    cursor.execute("UPDATE support_requests SET user_id = NULL WHERE user_id = %s", (user_id,))
+    cursor.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
+    cursor.execute("DELETE FROM users WHERE id = %s", (user_id,))
+    db.commit()
+    db.close()
+
+    for path in photo_paths:
+        if path.startswith("/uploads/"):
+            try:
+                (UPLOAD_DIR / Path(path).name).unlink(missing_ok=True)
+            except OSError:
+                pass
+    return {"success": True}
+
+# ============== BLOCKING ==============
+
+@app.post("/api/blocks")
+async def block_user(body: BlockCreate, user_id: int = Depends(get_current_user)):
+    """Block a user: hides each other's cars, deals and messages."""
+    if body.user_id == user_id:
+        raise HTTPException(status_code=400, detail="You can't block yourself")
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("SELECT id FROM users WHERE id = %s", (body.user_id,))
+    if not cursor.fetchone():
+        db.close()
+        raise HTTPException(status_code=404, detail="User not found")
+    cursor.execute("""
+        INSERT INTO blocks (blocker_id, blocked_id) VALUES (%s, %s)
+        ON CONFLICT DO NOTHING
+    """, (user_id, body.user_id))
+    db.commit()
+    db.close()
+    return {"success": True}
+
+@app.delete("/api/blocks/{blocked_id}")
+async def unblock_user(blocked_id: int, user_id: int = Depends(get_current_user)):
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("DELETE FROM blocks WHERE blocker_id = %s AND blocked_id = %s", (user_id, blocked_id))
+    db.commit()
+    db.close()
+    return {"success": True}
+
+@app.get("/api/blocks")
+async def list_blocks(user_id: int = Depends(get_current_user)):
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        SELECT u.id, u.username, b.created_at FROM blocks b
+        JOIN users u ON u.id = b.blocked_id
+        WHERE b.blocker_id = %s ORDER BY b.created_at DESC
+    """, (user_id,))
+    rows = [dict(r) for r in cursor.fetchall()]
+    db.close()
+    return {"blocked": rows}
+
+# ============== REPORTS ==============
+
+@app.post("/api/reports")
+async def create_report(body: ReportCreate, user_id: int = Depends(get_current_user)):
+    """Report a listing, a user or a message for review."""
+    db = get_db()
+    cursor = db.cursor()
+    if body.target_type == "car":
+        cursor.execute("SELECT owner_id AS uid FROM cars WHERE id = %s", (body.target_id,))
+    elif body.target_type == "user":
+        cursor.execute("SELECT id AS uid FROM users WHERE id = %s", (body.target_id,))
+    else:
+        # only messages you sent or received can be reported
+        cursor.execute("""
+            SELECT sender_id AS uid FROM messages
+            WHERE id = %s AND (sender_id = %s OR receiver_id = %s)
+        """, (body.target_id, user_id, user_id))
+    row = cursor.fetchone()
+    if not row:
+        db.close()
+        raise HTTPException(status_code=404, detail="Couldn't find what you're reporting")
+    if row['uid'] == user_id:
+        db.close()
+        raise HTTPException(status_code=400, detail="You can't report your own content")
+    cursor.execute("""
+        INSERT INTO reports (reporter_id, reported_user_id, target_type, target_id, reason, details)
+        VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
+    """, (user_id, row['uid'], body.target_type, body.target_id, body.reason, body.details))
+    report_id = cursor.fetchone()['id']
+    db.commit()
+    db.close()
+    return {"success": True, "report_id": report_id}
+
+# ============== SUPPORT ==============
+
+@app.post("/api/support")
+async def contact_support(body: SupportCreate, authorization: str = Header(None)):
+    """Contact form on /support. Works signed in or out."""
+    db = get_db()
+    cursor = db.cursor()
+    uid = None
+    if authorization and authorization.startswith("Bearer "):
+        cursor.execute("SELECT user_id FROM sessions WHERE session_token = %s", (authorization.split(" ")[1],))
+        r = cursor.fetchone()
+        uid = r['user_id'] if r else None
+    cursor.execute("INSERT INTO support_requests (user_id, email, message) VALUES (%s, %s, %s)",
+                   (uid, body.email, body.message))
+    db.commit()
+    db.close()
+    return {"success": True}
+
+@app.get("/api/support/info")
+async def support_info():
+    return {"email": SUPPORT_EMAIL or None}
+
+# ============== ADMIN (moderation) ==============
+
+@app.get("/api/admin/reports")
+async def admin_reports(status: str = "open", admin_id: int = Depends(require_admin)):
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        SELECT r.*, rep.username AS reporter_username, ru.username AS reported_username,
+               COALESCE(ru.is_suspended, FALSE) AS reported_suspended
+        FROM reports r
+        LEFT JOIN users rep ON rep.id = r.reporter_id
+        LEFT JOIN users ru ON ru.id = r.reported_user_id
+        WHERE r.status = %s
+        ORDER BY r.created_at ASC
+        LIMIT 200
+    """, (status,))
+    reports = [dict(x) for x in cursor.fetchall()]
+    for r in reports:
+        if r['target_type'] == 'car':
+            cursor.execute("SELECT year, make, model, description, is_active FROM cars WHERE id = %s", (r['target_id'],))
+            c = cursor.fetchone()
+            r['content'] = (f"{c['year']} {c['make']} {c['model']}: {c['description'] or ''}" if c else "(listing deleted)")
+            r['content_live'] = bool(c and c['is_active'])
+        elif r['target_type'] == 'message':
+            cursor.execute("SELECT content FROM messages WHERE id = %s", (r['target_id'],))
+            m = cursor.fetchone()
+            r['content'] = m['content'] if m else "(message deleted)"
+            r['content_live'] = bool(m)
+        else:
+            cursor.execute("SELECT bio FROM users WHERE id = %s", (r['target_id'],))
+            u = cursor.fetchone()
+            r['content'] = (u['bio'] or "(no bio)") if u else "(account deleted)"
+            r['content_live'] = bool(u)
+    db.close()
+    return {"reports": reports}
+
+@app.post("/api/admin/reports/{report_id}/resolve")
+async def admin_resolve(report_id: int, body: ReportResolve, admin_id: int = Depends(require_admin)):
+    if body.action not in ("dismiss", "remove_car", "delete_message", "suspend_user"):
+        raise HTTPException(status_code=400, detail="Unknown action")
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("SELECT * FROM reports WHERE id = %s", (report_id,))
+    r = cursor.fetchone()
+    if not r:
+        db.close()
+        raise HTTPException(status_code=404, detail="Report not found")
+    if body.action == "remove_car" and r['target_type'] == 'car':
+        cursor.execute("UPDATE cars SET is_active = FALSE WHERE id = %s", (r['target_id'],))
+    elif body.action == "delete_message" and r['target_type'] == 'message':
+        cursor.execute("DELETE FROM messages WHERE id = %s", (r['target_id'],))
+    elif body.action == "suspend_user" and r['reported_user_id']:
+        cursor.execute("UPDATE users SET is_suspended = TRUE WHERE id = %s", (r['reported_user_id'],))
+        cursor.execute("DELETE FROM sessions WHERE user_id = %s", (r['reported_user_id'],))
+    elif body.action != "dismiss":
+        db.close()
+        raise HTTPException(status_code=400, detail="That action doesn't fit this report")
+    # one decision closes every open report about the same thing;
+    # suspending someone closes every open report about that person
+    if body.action == "suspend_user" and r['reported_user_id']:
+        cursor.execute("""
+            UPDATE reports SET status = 'actioned', resolution = 'suspend_user', resolved_at = NOW()
+            WHERE status = 'open' AND reported_user_id = %s
+        """, (r['reported_user_id'],))
+    cursor.execute("""
+        UPDATE reports SET status = %s, resolution = %s, resolved_at = NOW()
+        WHERE status = 'open' AND target_type = %s AND target_id = %s
+    """, ('dismissed' if body.action == 'dismiss' else 'actioned', body.action, r['target_type'], r['target_id']))
+    db.commit()
+    db.close()
+    return {"success": True}
+
+@app.get("/api/admin/support")
+async def admin_support(admin_id: int = Depends(require_admin)):
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("""
+        SELECT s.*, u.username FROM support_requests s LEFT JOIN users u ON u.id = s.user_id
+        WHERE s.handled = FALSE ORDER BY s.created_at ASC LIMIT 200
+    """)
+    rows = [dict(x) for x in cursor.fetchall()]
+    db.close()
+    return {"requests": rows}
+
+@app.post("/api/admin/support/{req_id}/handled")
+async def admin_support_handled(req_id: int, admin_id: int = Depends(require_admin)):
+    db = get_db()
+    cursor = db.cursor()
+    cursor.execute("UPDATE support_requests SET handled = TRUE WHERE id = %s", (req_id,))
+    db.commit()
+    db.close()
+    return {"success": True}
+
+# ============== POLICY & ADMIN PAGES ==============
+
+for _route, _file in [("/privacy", "privacy.html"), ("/terms", "terms.html"),
+                      ("/support", "support.html"), ("/admin", "admin.html")]:
+    def _make(fname):
+        async def _page():
+            return FileResponse(PAGES_DIR / fname)
+        return _page
+    app.add_api_route(_route, _make(_file), methods=["GET"], include_in_schema=False)
 
 # ============== RUN ==============
 

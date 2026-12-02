@@ -1086,10 +1086,17 @@ h1, h2, h3, .stat-value, .section-title, .auth-title { font-family: var(--font-d
             <label class="form-label">Location</label>
             <input type="text" class="form-input" id="dsLocation" placeholder="City, State">
           </div>
-          <button type="submit" class="btn btn-primary btn-full" id="dsBtn">Create Dealer Account</button>
+          <label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;color:var(--text-muted);margin:4px 0 16px;line-height:1.45">
+            <input type="checkbox" id="dsTerms" style="width:18px;height:18px;margin-top:2px;accent-color:var(--accent)">
+            <span>I agree to the <a class="link-terms" target="_blank" rel="noopener" style="color:var(--accent)">Terms of Service</a> and <a class="link-privacy" target="_blank" rel="noopener" style="color:var(--accent)">Privacy Policy</a>, including zero tolerance for objectionable content.</span>
+          </label>
+          <button type="submit" class="btn btn-primary btn-full" id="dsBtn">Create dealer account</button>
         </form>
 
         <p style="text-align:center;margin-top:18px;font-size:14px;opacity:.75">
+          <a class="link-support" target="_blank" rel="noopener" style="color:inherit">Support</a> ·
+          <a class="link-privacy" target="_blank" rel="noopener" style="color:inherit">Privacy</a> ·
+          <a class="link-terms" target="_blank" rel="noopener" style="color:inherit">Terms</a><br><br>
           <a href="#" id="authToggle" style="color:inherit">New dealer? Register your dealership</a>
         </p>
       </div>
@@ -1674,6 +1681,7 @@ document.getElementById('dealerSignupForm').addEventListener('submit', async () 
   const password = document.getElementById('dsPassword').value;
   const location = document.getElementById('dsLocation').value.trim();
   if (!username || !email || !password) { showError('Please fill in username, email and password'); return; }
+  if (!document.getElementById('dsTerms').checked) { showError('Please agree to the Terms of Service to create an account.'); return; }
   const btn = document.getElementById('dsBtn');
   btn.textContent = 'Creating account...';
   btn.disabled = true;
@@ -1684,7 +1692,7 @@ document.getElementById('dealerSignupForm').addEventListener('submit', async () 
     }
     const data = await apiCall('/auth/signup', {
       method: 'POST',
-      body: JSON.stringify({ username, email, password, location: location || null, latitude, longitude, account_type: 'dealer' })
+      body: JSON.stringify({ username, email, password, location: location || null, latitude, longitude, account_type: 'dealer', accept_terms: true })
     });
     localStorage.setItem('gt_dealer_token', data.token);
     currentUser = { id: data.user_id, username: data.username };
@@ -1693,7 +1701,7 @@ document.getElementById('dealerSignupForm').addEventListener('submit', async () 
   } catch (e) {
     showError(e.message || 'Sign up failed');
   } finally {
-    btn.textContent = 'Create Dealer Account';
+    btn.textContent = 'Create dealer account';
     btn.disabled = false;
   }
 });
@@ -2570,6 +2578,10 @@ function formatTime(dateStr) {
     loadDashboard();
   }
 })();
+
+document.querySelectorAll('.link-terms').forEach(a => a.href = API_ORIGIN + '/terms');
+document.querySelectorAll('.link-privacy').forEach(a => a.href = API_ORIGIN + '/privacy');
+document.querySelectorAll('.link-support').forEach(a => a.href = API_ORIGIN + '/support');
 </script>
 
 </body>

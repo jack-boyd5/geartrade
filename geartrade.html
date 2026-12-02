@@ -1206,6 +1206,27 @@ input:focus, textarea:focus, select:focus { border-color: var(--amber) !importan
 .detail-owner-avi { border-radius: 3px; background: var(--surface); border: 1px solid var(--edge); color: var(--amber); font-weight: 800; }
 .detail-chip { background: var(--surface) !important; border: 1px solid var(--edge) !important; color: var(--white) !important; font-family: var(--serif); font-size: 15px !important; font-weight: 600; }
 .match-car { white-space: normal; }
+
+/* Safety controls */
+.terms-check { display:flex; gap:10px; align-items:flex-start; font-size:14px; line-height:1.45; color: var(--muted); }
+.terms-check input { width:20px !important; height:20px; padding:0 !important; margin-top:1px; accent-color: var(--amber); flex-shrink:0; -webkit-appearance: checkbox; appearance: auto; }
+.terms-check a { color: var(--amber); }
+.report-link { background:none; border:none; color: var(--muted); font: 500 14px var(--sans); text-decoration: underline; text-underline-offset: 3px; padding: 14px 0 0; cursor: pointer; }
+.profile-mod-actions { display:flex; gap:20px; justify-content:center; }
+.chat-more { margin-left: 8px; font-size: 20px; line-height: 1; }
+.sheet-card { max-width: 360px; max-height: 86dvh; overflow-y: auto; }
+.btn-danger { background: var(--oxide); color: #fff; box-shadow: inset 0 -3px 0 rgba(0,0,0,0.25); }
+.danger-text { color: #E0563B !important; }
+.reason-list { display:flex; flex-direction:column; gap:6px; margin-bottom:12px; }
+.reason { display:flex; gap:10px; align-items:center; padding:9px 12px; background:#2A2F34; border:1px solid var(--border); border-radius:3px; cursor:pointer; font-size:15px; }
+.reason input { width:18px !important; height:18px; padding:0 !important; accent-color: var(--amber); -webkit-appearance: radio; appearance: auto; }
+.sheet-text { width:100%; min-height:80px; padding:12px; color: var(--white); font: 15px var(--sans); resize: vertical; }
+.sheet-error { color:#E0563B; font-size:14px; min-height:1.2em; margin-top:8px; }
+.blocked-list { display:flex; flex-direction:column; gap:8px; margin-top:14px; }
+.blocked-row { display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border); }
+.msg.them { cursor: pointer; }
+.msg.failed { opacity: 0.6; }
+.msg-failed { font-size: 12px; margin-top: 4px; font-weight: 600; }
 @media (prefers-reduced-motion: reduce) {
   .match-card, .match-toast, .car-card { transition: none !important; }
 }
@@ -1257,7 +1278,8 @@ input:focus, textarea:focus, select:focus { border-color: var(--amber) !importan
         <div class="field-label">Location (city, state)</div>
         <input type="text" id="signupLocation" placeholder="Detroit, MI" autocomplete="address-level2">
       </div>
-      <button class="btn btn-primary" id="signupBtn">Create Account</button>
+      <label class="terms-check"><input type="checkbox" id="signupTerms"> <span>I agree to the <a class="link-terms" target="_blank" rel="noopener">Terms of Service</a> and <a class="link-privacy" target="_blank" rel="noopener">Privacy Policy</a>, including zero tolerance for objectionable content.</span></label>
+      <button class="btn btn-primary" id="signupBtn">Create account</button>
       <div class="auth-toggle">Already a member? <button onclick="toggleAuth()">Sign in</button></div>
     </div>
   </div>
@@ -1320,6 +1342,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--amber) !importan
         <div class="chat-peer-car" id="chatPeerCar"></div>
       </div>
       <div class="chat-trade-chip" id="chatTradeChip">Deal details</div>
+      <button class="back-btn chat-more" onclick="openChatActions()" aria-label="Report or block">⋯</button>
     </div>
     <div class="messages-scroll" id="messagesScroll"></div>
     <div class="chat-input-bar">
@@ -1349,16 +1372,17 @@ input:focus, textarea:focus, select:focus { border-color: var(--amber) !importan
         <div class="menu-list">
           <div class="menu-item" onclick="showAddCar()"><span class="mi-icon">＋</span> List a car<span class="mi-arrow">›</span></div>
           <div class="menu-item" onclick="showEditProfile()"><span class="mi-icon">✎</span> Edit profile<span class="mi-arrow">›</span></div>
-          <div class="menu-item"><span class="mi-icon">◎</span> Notifications<span class="mi-arrow">›</span></div>
-          <div class="menu-item"><span class="mi-icon">❓</span> Help & Support<span class="mi-arrow">›</span></div>
+          <div class="menu-item" onclick="showBlockedUsers()"><span class="mi-icon"></span> Blocked users<span class="mi-arrow">›</span></div>
+          <div class="menu-item" onclick="openPage('support')"><span class="mi-icon"></span> Help & support<span class="mi-arrow">›</span></div>
         </div>
         <div class="section-title">Legal</div>
         <div class="menu-list" style="margin-bottom:16px">
-          <div class="menu-item"><span class="mi-icon">📄</span> Privacy Policy<span class="mi-arrow">›</span></div>
-          <div class="menu-item"><span class="mi-icon">📋</span> Terms of Service<span class="mi-arrow">›</span></div>
+          <div class="menu-item" onclick="openPage('privacy')"><span class="mi-icon"></span> Privacy policy<span class="mi-arrow">›</span></div>
+          <div class="menu-item" onclick="openPage('terms')"><span class="mi-icon"></span> Terms of service<span class="mi-arrow">›</span></div>
         </div>
         <div class="menu-list">
-          <div class="menu-item danger" onclick="signOut()"><span class="mi-icon">🚪</span> Sign Out</div>
+          <div class="menu-item" onclick="signOut()"><span class="mi-icon"></span> Sign out</div>
+          <div class="menu-item danger" onclick="showDeleteAccount()"><span class="mi-icon"></span> Delete account</div>
         </div>
       </div>
     </div>
@@ -1379,6 +1403,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--amber) !importan
         <div style="font-family:var(--serif);font-size:28px;margin-bottom:6px" id="profileDisplayName"></div>
         <div style="color:var(--muted);font-size:15px;margin-bottom:4px" id="profileLocation"></div>
         <div style="color:rgba(245,242,236,0.65);font-size:14px;line-height:1.6;margin-top:12px" id="profileBio"></div>
+        <div class="profile-mod-actions" id="profileModActions" style="display:none">
+          <button class="report-link" onclick="viewedProfileUser && openReport('user', viewedProfileUser.id, '@' + viewedProfileUser.username, viewedProfileUser.id, viewedProfileUser.username)">Report</button>
+          <button class="report-link" onclick="viewedProfileUser && confirmBlock(viewedProfileUser.id, viewedProfileUser.username)">Block</button>
+        </div>
       </div>
       
       <!-- Stats -->
@@ -1454,6 +1482,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--amber) !importan
       <div class="detail-divider"></div>
       <div class="detail-section-label">About this car</div>
       <div class="detail-desc" id="detailDesc"></div>
+      <button class="report-link" id="detailReportBtn" onclick="reportDetailCar()">Report this listing</button>
 
       <div id="detailSpecsWrap" style="display:none">
         <div class="detail-divider"></div>
@@ -1499,6 +1528,11 @@ input:focus, textarea:focus, select:focus { border-color: var(--amber) !importan
     </div>
   </div>
 
+</div>
+
+<!-- ═══ ACTION SHEET (report / block / delete account) ═══ -->
+<div class="match-toast" id="sheet" role="dialog" aria-modal="true">
+  <div class="match-card sheet-card" id="sheetCard"></div>
 </div>
 
 <!-- ═══ ADD CAR MODAL (simple full-screen) ═══ -->
@@ -1634,6 +1668,8 @@ function initWebSocket() {
         const scroll = document.getElementById('messagesScroll');
         const div = document.createElement('div');
         div.className = 'msg them fade-up';
+        div.dataset.id = data.message_id;
+        div.onclick = () => openMessageActions(data.message_id);
         div.innerHTML = esc(data.content) + `<div class="msg-time">${formatTime(data.created_at)}</div>`;
         scroll.querySelector('.chat-empty')?.remove();
         scroll.appendChild(div);
@@ -1666,6 +1702,8 @@ function initWebSocket() {
       }
     } else if (data.type === 'sent') {
       // Message sent confirmation - could update UI with server timestamp
+    } else if (data.type === 'error') {
+      markLastMessageFailed(data.detail);
     }
   };
   
@@ -1911,7 +1949,8 @@ document.getElementById('signupBtn').addEventListener('click', async () => {
   const location = document.getElementById('signupLocation').value.trim();
   
   if (!username || !email || !password) { showAuthError('Please fill in username, email, and password.'); return; }
-  if (password.length < 6) { showAuthError('Password must be at least 6 characters.'); return; }
+  if (password.length < 8) { showAuthError('Password must be at least 8 characters.'); return; }
+  if (!document.getElementById('signupTerms').checked) { showAuthError('Please agree to the Terms of Service to create an account.'); return; }
 
   document.getElementById('signupBtn').textContent = 'Creating…';
   document.getElementById('signupBtn').disabled = true;
@@ -1933,7 +1972,7 @@ document.getElementById('signupBtn').addEventListener('click', async () => {
       document.getElementById('signupBtn').textContent = 'Creating account…';
       const data = await apiCall('/auth/signup', { 
         method: 'POST', 
-        body: JSON.stringify({ username, email, password, location, latitude, longitude }) 
+        body: JSON.stringify({ username, email, password, location, latitude, longitude, accept_terms: true }) 
       });
       localStorage.setItem('gt_token', data.token);
       currentUser = { id: data.user_id, username: data.username };
@@ -1943,7 +1982,7 @@ document.getElementById('signupBtn').addEventListener('click', async () => {
   } catch (e) {
     showAuthError(e.message || 'Signup failed. Username or email may already exist.');
   } finally {
-    document.getElementById('signupBtn').textContent = 'Create Account';
+    document.getElementById('signupBtn').textContent = 'Create account';
     document.getElementById('signupBtn').disabled = false;
   }
 });
@@ -2167,6 +2206,7 @@ function openDetail(car, photos) {
   document.getElementById('detailPrice').textContent = '$' + (car.price || 0).toLocaleString();
   document.getElementById('detailOwnerAvi').textContent = (car.owner_username || '?')[0].toUpperCase();
   document.getElementById('detailOwnerName').textContent = '@' + (car.owner_username || 'unknown');
+  document.getElementById('detailReportBtn').style.display = (!isDemo && currentUser && car.owner_id !== currentUser.id) ? '' : 'none';
   document.getElementById('detailOwnerLoc').textContent = '📍 ' + (car.owner_location || 'Location not set');
   document.getElementById('detailDesc').textContent = car.description || 'No description provided.';
 
@@ -2564,6 +2604,7 @@ async function loadMessages() {
     const isMe = m.sender_id === currentUser.id;
     const div = document.createElement('div');
     div.className = 'msg ' + (isMe ? 'me' : 'them');
+    if (!isMe && m.id) { div.dataset.id = m.id; div.onclick = () => openMessageActions(m.id); }
     div.innerHTML = esc(m.content) + `<div class="msg-time">${formatTime(m.created_at)}</div>`;
     scroll.appendChild(div);
   });
@@ -2596,7 +2637,7 @@ async function sendMessage() {
       // Fallback to HTTP if WebSocket not available
       await apiCall('/messages', { method: 'POST', body: JSON.stringify({ receiver_id: activeChatUserId, content: text }) });
     }
-  } catch { /* silent */ }
+  } catch (e) { markLastMessageFailed(e.message); }
 }
 
 // Typing indicator
@@ -2696,7 +2737,10 @@ async function openUserProfile(username) {
   showScreen('user-profile');
   
   try {
-    const data = await apiCall(`/users/${esc(username)}`);
+    const data = await apiCall(`/users/${encodeURIComponent(username)}`);
+    viewedProfileUser = data.user;
+    document.getElementById('profileModActions').style.display =
+      (currentUser && data.user.id !== currentUser.id) ? 'flex' : 'none';
     
     // Update header
     document.getElementById('profileDisplayName').textContent = data.user.username;
@@ -2922,6 +2966,159 @@ function formatTime(dateStr) {
 // BOOT
 // ─────────────────────────────────────────────
 init();
+
+// ─────────────────────────────────────────────
+// SAFETY: report, block, delete account, policy pages
+// (App Store guideline 1.2 user-generated content, 5.1.1(v) account deletion)
+// ─────────────────────────────────────────────
+let viewedProfileUser = null;
+const REPORT_REASONS = ['Scam or fake listing', 'Harassment or threats', 'Hateful or offensive', 'Sexual content', 'Spam', 'Something else'];
+
+function openPage(name) {
+  window.open(API_ORIGIN + '/' + name, '_blank', 'noopener');
+}
+function openSheet(html) {
+  document.getElementById('sheetCard').innerHTML = html;
+  document.getElementById('sheet').classList.add('show');
+  const first = document.querySelector('#sheetCard input, #sheetCard button');
+  if (first) setTimeout(() => first.focus(), 50);
+}
+function closeSheet() {
+  document.getElementById('sheet').classList.remove('show');
+}
+document.getElementById('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
+
+function openChatActions() {
+  const u = esc(activeChatUserName);
+  openSheet(`
+    <div class="match-headline" style="font-size:28px">@${u}</div>
+    <div class="match-actions" style="margin-top:18px">
+      <button class="btn btn-steel" onclick="openReport('user', activeChatUserId, '@${u}', activeChatUserId, activeChatUserName)">Report @${u}</button>
+      <button class="btn btn-steel danger-text" onclick="confirmBlock(activeChatUserId, activeChatUserName)">Block @${u}</button>
+      <button class="btn btn-text" onclick="closeSheet()">Cancel</button>
+    </div>`);
+}
+function openMessageActions(messageId) {
+  openSheet(`
+    <div class="match-headline" style="font-size:28px">This message</div>
+    <div class="match-actions" style="margin-top:18px">
+      <button class="btn btn-steel" onclick="openReport('message', ${Number(messageId)}, 'this message', activeChatUserId, activeChatUserName)">Report message</button>
+      <button class="btn btn-text" onclick="closeSheet()">Cancel</button>
+    </div>`);
+}
+function reportDetailCar() {
+  if (!detailCar) return;
+  openReport('car', detailCar.id, `${detailCar.year} ${detailCar.make} ${detailCar.model}`, detailCar.owner_id, detailCar.owner_username);
+}
+function openReport(targetType, targetId, label, userId, username) {
+  openSheet(`
+    <div class="match-headline" style="font-size:28px">Report ${esc(label)}</div>
+    <div class="match-sub" style="margin-bottom:14px">We review every report within 24 hours. The person won't know who reported them.</div>
+    <div class="reason-list" role="radiogroup" aria-label="Reason">
+      ${REPORT_REASONS.map((r, i) => `<label class="reason"><input type="radio" name="reportReason" value="${esc(r)}" ${i === 0 ? 'checked' : ''}> ${esc(r)}</label>`).join('')}
+    </div>
+    <textarea id="reportDetails" class="sheet-text" placeholder="Anything else we should know? (optional)" maxlength="1000"></textarea>
+    <div class="sheet-error" id="sheetError"></div>
+    <div class="match-actions" style="margin-top:14px">
+      <button class="btn btn-primary" id="reportSend">Send report</button>
+      <button class="btn btn-text" onclick="closeSheet()">Cancel</button>
+    </div>`);
+  document.getElementById('reportSend').onclick = async () => {
+    const reason = document.querySelector('input[name=reportReason]:checked').value;
+    const details = document.getElementById('reportDetails').value.trim() || null;
+    try {
+      await apiCall('/reports', { method: 'POST', body: JSON.stringify({ target_type: targetType, target_id: targetId, reason, details }) });
+      openSheet(`
+        <div class="match-headline" style="font-size:28px">Report sent</div>
+        <div class="match-sub">Thanks. We'll review it within 24 hours and remove anything that breaks the rules.</div>
+        <div class="match-actions">
+          ${userId ? `<button class="btn btn-steel danger-text" onclick="confirmBlock(${Number(userId)}, '${esc(username)}')">Also block @${esc(username)}</button>` : ''}
+          <button class="btn btn-text" onclick="closeSheet()">Done</button>
+        </div>`);
+    } catch (e) {
+      document.getElementById('sheetError').textContent = e.message || "Couldn't send the report. Try again.";
+    }
+  };
+}
+function confirmBlock(userId, username) {
+  openSheet(`
+    <div class="match-headline" style="font-size:28px">Block @${esc(username)}?</div>
+    <div class="match-sub">You won't see each other's cars, deals or messages. They aren't told. You can unblock them later from Garage.</div>
+    <div class="sheet-error" id="sheetError"></div>
+    <div class="match-actions">
+      <button class="btn btn-danger" id="blockGo">Block @${esc(username)}</button>
+      <button class="btn btn-text" onclick="closeSheet()">Cancel</button>
+    </div>`);
+  document.getElementById('blockGo').onclick = async () => {
+    try {
+      await apiCall('/blocks', { method: 'POST', body: JSON.stringify({ user_id: Number(userId) }) });
+      closeSheet();
+      activeChatUserId = null;
+      deck = deck.filter(c => c.owner_id !== Number(userId));
+      showScreen('matches');
+      loadDeck();
+    } catch (e) {
+      document.getElementById('sheetError').textContent = e.message || "Couldn't block. Try again.";
+    }
+  };
+}
+async function showBlockedUsers() {
+  let blocked = [];
+  try { blocked = (await apiCall('/blocks')).blocked; } catch {}
+  openSheet(`
+    <div class="match-headline" style="font-size:28px">Blocked users</div>
+    <div class="blocked-list">
+      ${blocked.length ? blocked.map(b => `
+        <div class="blocked-row"><span>@${esc(b.username)}</span>
+          <button class="btn btn-steel" style="padding:8px 14px;font-size:16px" onclick="unblock(${Number(b.id)})">Unblock</button></div>`).join('')
+        : '<div class="match-sub">You haven\'t blocked anyone.</div>'}
+    </div>
+    <div class="match-actions" style="margin-top:14px"><button class="btn btn-text" onclick="closeSheet()">Close</button></div>`);
+}
+async function unblock(id) {
+  try { await apiCall('/blocks/' + id, { method: 'DELETE' }); } catch {}
+  showBlockedUsers();
+  loadDeck();
+}
+function showDeleteAccount() {
+  openSheet(`
+    <div class="match-headline" style="font-size:28px">Delete your account?</div>
+    <div class="match-sub">This permanently deletes your account, listings, photos, messages and deals. It can't be undone.</div>
+    <label class="field-label" for="deletePassword" style="display:block">Enter your password to confirm</label>
+    <input type="password" id="deletePassword" autocomplete="current-password">
+    <div class="sheet-error" id="sheetError"></div>
+    <div class="match-actions" style="margin-top:14px">
+      <button class="btn btn-danger" id="deleteGo">Delete my account</button>
+      <button class="btn btn-text" onclick="closeSheet()">Cancel</button>
+    </div>`);
+  document.getElementById('deleteGo').onclick = async () => {
+    const password = document.getElementById('deletePassword').value;
+    if (!password) { document.getElementById('sheetError').textContent = 'Enter your password.'; return; }
+    const btn = document.getElementById('deleteGo');
+    btn.disabled = true; btn.textContent = 'Deleting…';
+    try {
+      await apiCall('/auth/me', { method: 'DELETE', body: JSON.stringify({ password }) });
+      closeSheet();
+      signOut();
+      showAuthError('Your account has been deleted.');
+    } catch (e) {
+      document.getElementById('sheetError').textContent = e.message || "Couldn't delete the account. Try again.";
+      btn.disabled = false; btn.textContent = 'Delete my account';
+    }
+  };
+}
+function markLastMessageFailed(detail) {
+  const mine = document.querySelectorAll('#messagesScroll .msg.me');
+  const last = mine[mine.length - 1];
+  if (!last || last.classList.contains('failed')) return;
+  last.classList.add('failed');
+  const note = document.createElement('div');
+  note.className = 'msg-failed';
+  note.textContent = 'Not sent. ' + (detail || '');
+  last.appendChild(note);
+}
+document.querySelectorAll('.link-terms').forEach(a => a.href = API_ORIGIN + '/terms');
+document.querySelectorAll('.link-privacy').forEach(a => a.href = API_ORIGIN + '/privacy');
 </script>
 </body>
 </html>
