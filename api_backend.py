@@ -1,10 +1,22 @@
 """
-GearTrade API - Refactored
-Clean architecture with separated concerns
+GearTrade API
+
+One FastAPI app that serves both the JSON API (/api/...) and the two web
+pages (/ and /dealer). Because the pages are served from the same origin as
+the API, the browser needs no CORS setup. ALLOWED_ORIGINS is only for other
+clients, such as a future Expo phone app's dev server.
+
+Environment:
+  DATABASE_URL     Postgres connection string (required)
+  UPLOAD_DIR       where car photos are stored (default ./uploads). On a host,
+                   point this at a persistent volume or photos vanish on redeploy.
+  ALLOWED_ORIGINS  comma-separated extra origins allowed to call the API
+  PORT             port to listen on (default 8000)
 """
 import os
 import secrets
 import hashlib
+import re
 import bcrypt
 from pathlib import Path
 from typing import Optional
@@ -13,16 +25,20 @@ from math import radians, sin, cos, sqrt, atan2
 
 import psycopg2
 import psycopg2.extras
-from fastapi import FastAPI, HTTPException, Depends, status, UploadFile, File, WebSocket, WebSocketDisconnect, Header
+from fastapi import FastAPI, HTTPException, Depends, status, UploadFile, File, Form, WebSocket, WebSocketDisconnect, Header
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 # ============== CONFIG ==============
 
 DATABASE_URL = os.environ.get('DATABASE_URL')
-UPLOAD_DIR = Path("uploads")
-UPLOAD_DIR.mkdir(exist_ok=True)
+BASE_DIR = Path(__file__).resolve().parent
+UPLOAD_DIR = Path(os.environ.get("UPLOAD_DIR", BASE_DIR / "uploads"))
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+ALLOWED_PHOTO_EXTS = {"jpg", "jpeg", "png", "webp", "gif", "heic"}
 
 app = FastAPI(title="GearTrade API", version="2.0.0")
 
@@ -43,7 +59,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
 # ============== DATABASE ==============
 
@@ -123,6 +139,7 @@ def init_database():
             id SERIAL PRIMARY KEY,
             user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
             car_id INTEGER REFERENCES cars(id) ON DELETE CASCADE,
+            intent VARCHAR(10) DEFAULT 'buy',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(user_id, car_id)
         )
@@ -164,6 +181,15 @@ def init_database():
         )
     ''')
     
+    # Upgrades for databases created by older versions of the app
+    # (replaces the old one-off migrate_*.py scripts)
+    cursor.execute("ALTER TABLE likes ADD COLUMN IF NOT EXISTS intent VARCHAR(10) DEFAULT 'buy'")
+    cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS latitude FLOAT")
+    cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS longitude FLOAT")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(session_token)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(sender_id, receiver_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_cars_owner ON cars(owner_id)")
+    
     conn.commit()
     conn.close()
 
@@ -174,55 +200,97 @@ async def startup():
 
 # ============== MODELS ==============
 
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,30}$")
+LISTING_TYPES = {"sale", "trade", "both"}
+INTENTS = {"buy", "trade"}
+
 class UserSignup(BaseModel):
     username: str
     email: EmailStr
-    password: str
-    location: Optional[str] = None
+    password: str = Field(min_length=8, max_length=128)
+
+    account_type: str = "individual"
+
+    @field_validator("account_type")
+    @classmethod
+    def _acct_ok(cls, v):
+        if v not in ("individual", "dealer"):
+            raise ValueError("account_type must be individual or dealer")
+        return v
+
+    @field_validator("username")
+    @classmethod
+    def _username_ok(cls, v):
+        if not USERNAME_RE.match(v):
+            raise ValueError("Username must be 3-30 characters: letters, numbers, _ . -")
+        return v
+    location: Optional[str] = Field(None, max_length=100)
     latitude: Optional[float] = None
     longitude: Optional[float] = None
-    bio: Optional[str] = None
+    bio: Optional[str] = Field(None, max_length=1000)
 
 class UserLogin(BaseModel):
     username: str
     password: str
 
 class UserUpdate(BaseModel):
-    location: Optional[str] = None
+    location: Optional[str] = Field(None, max_length=100)
     latitude: Optional[float] = None
     longitude: Optional[float] = None
-    bio: Optional[str] = None
+    bio: Optional[str] = Field(None, max_length=1000)
 
 class CarCreate(BaseModel):
-    make: str
-    model: str
-    year: int
-    price: int
-    mileage: int
-    condition: str
-    listing_type: str
-    description: str
-    emoji: str = "🚗"
+    make: str = Field(min_length=1, max_length=40)
+    model: str = Field(min_length=1, max_length=60)
+    year: int = Field(ge=1886, le=2100)
+    price: int = Field(ge=0, le=100_000_000)
+    mileage: int = Field(0, ge=0, le=5_000_000)
+    condition: str = Field("Good", max_length=30)
+    listing_type: str = "both"
+    description: str = Field("", max_length=2000)
+    emoji: str = Field("🚗", max_length=8)
+
+    @field_validator("listing_type")
+    @classmethod
+    def _lt_ok(cls, v):
+        if v not in LISTING_TYPES:
+            raise ValueError("listing_type must be sale, trade or both")
+        return v
 
 class CarUpdate(BaseModel):
-    make: Optional[str] = None
-    model: Optional[str] = None
-    year: Optional[int] = None
-    price: Optional[int] = None
-    mileage: Optional[int] = None
-    condition: Optional[str] = None
+    make: Optional[str] = Field(None, min_length=1, max_length=40)
+    model: Optional[str] = Field(None, min_length=1, max_length=60)
+    year: Optional[int] = Field(None, ge=1886, le=2100)
+    price: Optional[int] = Field(None, ge=0, le=100_000_000)
+    mileage: Optional[int] = Field(None, ge=0, le=5_000_000)
+    condition: Optional[str] = Field(None, max_length=30)
     listing_type: Optional[str] = None
-    description: Optional[str] = None
-    emoji: Optional[str] = None
+    description: Optional[str] = Field(None, max_length=2000)
+    emoji: Optional[str] = Field(None, max_length=8)
+
+    @field_validator("listing_type")
+    @classmethod
+    def _lt_ok(cls, v):
+        if v is not None and v not in LISTING_TYPES:
+            raise ValueError("listing_type must be sale, trade or both")
+        return v
 
 class SwipeAction(BaseModel):
     car_id: int
     action: str
     intent: Optional[str] = 'buy'  # 'trade' or 'buy', defaults to 'buy'
 
+    @field_validator("intent")
+    @classmethod
+    def _intent_ok(cls, v):
+        v = v or "buy"
+        if v not in INTENTS:
+            raise ValueError("intent must be buy or trade")
+        return v
+
 class MessageSend(BaseModel):
     receiver_id: int
-    content: str
+    content: str = Field(min_length=1, max_length=2000)
 
 # ============== AUTH HELPERS ==============
 
@@ -289,9 +357,17 @@ def calculate_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> fl
 
 # ============== AUTH ENDPOINTS ==============
 
-@app.get("/")
-async def root():
-    return {"status": "ok", "app": "GearTrade API", "version": "2.0.0"}
+@app.get("/", include_in_schema=False)
+async def home_page():
+    return FileResponse(BASE_DIR / "geartrade.html")
+
+@app.get("/dealer", include_in_schema=False)
+async def dealer_page():
+    return FileResponse(BASE_DIR / "dealer-dashboard.html")
+
+@app.get("/api/health")
+async def health():
+    return {"status": "ok", "app": "GearTrade API", "version": "2.1.0"}
 
 @app.post("/api/auth/signup")
 async def signup(user: UserSignup):
@@ -302,9 +378,9 @@ async def signup(user: UserSignup):
     try:
         password_hash = hash_password(user.password)
         cursor.execute("""
-            INSERT INTO users (username, email, password_hash, location, latitude, longitude, bio)
-            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id
-        """, (user.username, user.email, password_hash, user.location, user.latitude, user.longitude, user.bio))
+            INSERT INTO users (username, email, password_hash, location, latitude, longitude, bio, account_type)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+        """, (user.username, user.email, password_hash, user.location, user.latitude, user.longitude, user.bio, user.account_type))
         
         user_id = cursor.fetchone()['id']
         
@@ -323,7 +399,8 @@ async def signup(user: UserSignup):
             "username": user.username,
             "token": session_token
         }
-    except Exception:
+    except psycopg2.IntegrityError:
+        db.rollback()
         raise HTTPException(status_code=400, detail="Username or email already exists")
     finally:
         db.close()
@@ -343,6 +420,7 @@ async def login(credentials: UserLogin):
     user = cursor.fetchone()
     
     if not user or not verify_password(credentials.password, user['password_hash']):
+        db.close()
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
     # Transparently upgrade legacy SHA256 hashes to bcrypt on successful login
@@ -581,6 +659,7 @@ async def update_car(car_id: int, updates: CarUpdate, user_id: int = Depends(get
     car = cursor.fetchone()
     
     if not car or car['owner_id'] != user_id:
+        db.close()
         raise HTTPException(status_code=403, detail="Not authorized")
     
     # Build update query
@@ -611,6 +690,7 @@ async def delete_car(car_id: int, user_id: int = Depends(get_current_user)):
     cursor.execute("UPDATE cars SET is_active = FALSE WHERE id = %s AND owner_id = %s", (car_id, user_id))
     
     if cursor.rowcount == 0:
+        db.close()
         raise HTTPException(status_code=403, detail="Not authorized or car not found")
     
     db.commit()
@@ -628,14 +708,22 @@ async def increment_view(car_id: int, user_id: int = Depends(get_current_user)):
     db.close()
     return {"success": True}
 
-@app.post("/api/upload/car-photo/{car_id}")
+@app.post("/api/cars/{car_id}/photo")
+@app.post("/api/upload/car-photo/{car_id}")  # old path, kept for compatibility
 async def upload_car_photo(
     car_id: int,
     file: UploadFile = File(...),
-    is_primary: bool = False,
+    is_primary: bool = Form(False),
     user_id: int = Depends(get_current_user)
 ):
-    """Upload car photo"""
+    """Upload a car photo (multipart form: file, is_primary)"""
+    file_ext = (file.filename or "").rsplit('.', 1)[-1].lower()
+    if file_ext not in ALLOWED_PHOTO_EXTS:
+        raise HTTPException(status_code=400, detail="Photo must be JPG, PNG, WEBP, GIF or HEIC")
+    content = await file.read()
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Photo is larger than 10 MB")
+    
     db = get_db()
     cursor = db.cursor()
     
@@ -644,22 +732,19 @@ async def upload_car_photo(
     car = cursor.fetchone()
     
     if not car or car['owner_id'] != user_id:
+        db.close()
         raise HTTPException(status_code=403, detail="Not authorized")
     
-    # Save file
-    file_ext = file.filename.split('.')[-1]
     filename = f"car_{car_id}_{secrets.token_hex(8)}.{file_ext}"
-    file_path = UPLOAD_DIR / filename
+    (UPLOAD_DIR / filename).write_bytes(content)
     
-    with open(file_path, "wb") as f:
-        content = await file.read()
-        f.write(content)
-    
-    # Unset other primary photos if this is primary
+    # First photo of a car is always primary
+    cursor.execute("SELECT COUNT(*) AS n FROM car_photos WHERE car_id = %s", (car_id,))
+    if cursor.fetchone()['n'] == 0:
+        is_primary = True
     if is_primary:
         cursor.execute("UPDATE car_photos SET is_primary = FALSE WHERE car_id = %s", (car_id,))
     
-    # Add to database
     cursor.execute("""
         INSERT INTO car_photos (car_id, photo_path, is_primary)
         VALUES (%s, %s, %s)
@@ -674,74 +759,83 @@ async def upload_car_photo(
 
 @app.post("/api/swipe")
 async def swipe(swipe: SwipeAction, user_id: int = Depends(get_current_user)):
-    """Handle swipe (like or nope)"""
+    """Handle a swipe.
+
+    'like' + intent 'buy'   -> the buyer is connected with the seller right away
+                               (a lead; buyers don't need a car of their own).
+    'like' + intent 'trade' -> a match happens once the owner also likes one of
+                               your cars (mutual interest).
+    'nope'                  -> the car is hidden from your deck.
+    """
     db = get_db()
     cursor = db.cursor()
     
+    cursor.execute("SELECT owner_id FROM cars WHERE id = %s AND is_active = TRUE", (swipe.car_id,))
+    car = cursor.fetchone()
+    if not car:
+        db.close()
+        raise HTTPException(status_code=404, detail="Car not found")
+    owner_id = car['owner_id']
+    if owner_id == user_id:
+        db.close()
+        raise HTTPException(status_code=400, detail="You can't swipe on your own car")
+    
     if swipe.action == 'like':
-        # Add like with intent
         cursor.execute("""
             INSERT INTO likes (user_id, car_id, intent)
             VALUES (%s, %s, %s)
             ON CONFLICT (user_id, car_id) DO UPDATE SET intent = EXCLUDED.intent
         """, (user_id, swipe.car_id, swipe.intent))
         
-        # Check for match
+        # Did the owner like any of my cars?
         cursor.execute("""
-            SELECT c.owner_id, c.id as their_car_id
-            FROM cars c
-            WHERE c.id = %s
-        """, (swipe.car_id,))
+            SELECT l.car_id AS my_car_id
+            FROM likes l
+            JOIN cars c ON l.car_id = c.id
+            WHERE l.user_id = %s AND c.owner_id = %s AND c.is_active = TRUE
+            ORDER BY l.created_at DESC
+            LIMIT 1
+        """, (owner_id, user_id))
+        my_liked = cursor.fetchone()
         
-        their_car = cursor.fetchone()
-        
-        if their_car:
-            # Check if they liked any of our cars
+        if my_liked or swipe.intent == 'buy':
+            my_car_id = my_liked['my_car_id'] if my_liked else None
+            # car1 belongs to user1 (lower id), car2 to user2
+            if user_id < owner_id:
+                car1, car2 = my_car_id, swipe.car_id
+            else:
+                car1, car2 = swipe.car_id, my_car_id
             cursor.execute("""
-                SELECT l.car_id as my_car_id
-                FROM likes l
-                JOIN cars c ON l.car_id = c.id
-                WHERE l.user_id = %s AND c.owner_id = %s
-                LIMIT 1
-            """, (their_car['owner_id'], user_id))
+                INSERT INTO matches (user1_id, user2_id, car1_id, car2_id)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (user1_id, user2_id) DO NOTHING
+                RETURNING id
+            """, (min(user_id, owner_id), max(user_id, owner_id), car1, car2))
+            is_new = cursor.fetchone() is not None
+            db.commit()
             
-            my_liked_car = cursor.fetchone()
+            cursor.execute("SELECT username FROM users WHERE id = %s", (owner_id,))
+            other_user = cursor.fetchone()
+            db.close()
             
-            if my_liked_car:
-                # It's a match!
-                try:
-                    cursor.execute("""
-                        INSERT INTO matches (user1_id, user2_id, car1_id, car2_id)
-                        VALUES (%s, %s, %s, %s)
-                    """, (min(user_id, their_car['owner_id']),
-                          max(user_id, their_car['owner_id']),
-                          my_liked_car['my_car_id'],
-                          their_car['their_car_id']))
-                except Exception:
-                    pass  # Match already exists
-                
-                db.commit()
-                
-                # Get match details
-                cursor.execute("SELECT username FROM users WHERE id = %s", (their_car['owner_id'],))
-                other_user = cursor.fetchone()
-                
-                db.close()
-                
-                return {
-                    "success": True,
-                    "match": True,
-                    "matched_user": other_user['username'],
-                    "matched_user_id": their_car['owner_id']
-                }
+            return {
+                "success": True,
+                "match": True,
+                "new_match": is_new,
+                "matched_user": other_user['username'],
+                "matched_user_id": owner_id
+            }
     
     elif swipe.action == 'nope':
-        # Add dismissal
         cursor.execute("""
             INSERT INTO dismissals (user_id, car_id)
             VALUES (%s, %s)
             ON CONFLICT DO NOTHING
         """, (user_id, swipe.car_id))
+    
+    else:
+        db.close()
+        raise HTTPException(status_code=400, detail="action must be like or nope")
     
     db.commit()
     db.close()
@@ -764,9 +858,10 @@ async def get_matches(user_id: int = Depends(get_current_user)):
             u.username AS matched_username,
             u.location AS matched_location,
             u.account_type,
-            c.make || ' ' || c.model AS their_car,
-            c.emoji AS their_emoji,
-            c.listing_type AS their_listing_type,
+            COALESCE(c.make || ' ' || c.model,
+                     'Wants your ' || mc.make || ' ' || mc.model) AS their_car,
+            COALESCE(c.emoji, mc.emoji) AS their_emoji,
+            COALESCE(c.listing_type, mc.listing_type) AS their_listing_type,
             my_like.intent AS my_intent,
             their_like.intent AS their_intent,
             (SELECT COUNT(*) FROM messages
@@ -784,7 +879,8 @@ async def get_matches(user_id: int = Depends(get_current_user)):
             WHERE %s IN (m.user1_id, m.user2_id)
         ) AS base
         JOIN users u ON u.id = base.matched_user_id
-        JOIN cars c ON c.id = base.their_car_id
+        LEFT JOIN cars c ON c.id = base.their_car_id
+        LEFT JOIN cars mc ON mc.id = base.my_car_id
         LEFT JOIN likes my_like ON my_like.user_id = %s AND my_like.car_id = base.their_car_id
         LEFT JOIN likes their_like ON their_like.user_id = base.matched_user_id AND their_like.car_id = base.my_car_id
         ORDER BY base.matched_at DESC
@@ -852,6 +948,7 @@ async def send_message(message: MessageSend, user_id: int = Depends(get_current_
     """, (user_id, message.receiver_id))
     
     if not cursor.fetchone():
+        db.close()
         raise HTTPException(status_code=403, detail="Not matched with this user")
     
     cursor.execute("""
@@ -914,9 +1011,22 @@ async def websocket_chat(websocket: WebSocket, token: str):
             data = await websocket.receive_json()
             
             if data.get('type') == 'message':
-                # Save message
+                content = str(data.get('content', '')).strip()[:2000]
+                receiver_id = data.get('receiver_id')
+                if not content or not isinstance(receiver_id, int):
+                    continue
                 db = get_db()
                 cursor = db.cursor()
+                # Only matched users may message each other
+                cursor.execute("""
+                    SELECT id FROM matches
+                    WHERE %s IN (user1_id, user2_id) AND %s IN (user1_id, user2_id)
+                """, (user_id, receiver_id))
+                if not cursor.fetchone():
+                    db.close()
+                    await websocket.send_json({'type': 'error', 'detail': 'Not matched with this user'})
+                    continue
+                data = {**data, 'content': content}
                 cursor.execute("""
                     INSERT INTO messages (sender_id, receiver_id, content)
                     VALUES (%s, %s, %s) RETURNING id, created_at
@@ -1029,6 +1139,7 @@ async def get_user_profile(username: str, user_id: int = Depends(get_current_use
     user = cursor.fetchone()
     
     if not user:
+        db.close()
         raise HTTPException(status_code=404, detail="User not found")
     
     profile_user_id = user['id']

@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>GearTrade</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🚗</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet">
 <style>
@@ -1062,10 +1063,10 @@ input::placeholder { color: var(--muted); }
       <div style="font-weight:600;margin-bottom:12px;font-size:14px">Max Distance</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="filter-chip" onclick="setDistanceFilter(50)">50 mi</button>
-        <button class="filter-chip active" onclick="setDistanceFilter(100)">100 mi</button>
+        <button class="filter-chip" onclick="setDistanceFilter(100)">100 mi</button>
         <button class="filter-chip" onclick="setDistanceFilter(200)">200 mi</button>
         <button class="filter-chip" onclick="setDistanceFilter(500)">500 mi</button>
-        <button class="filter-chip" onclick="setDistanceFilter(null)">Any</button>
+        <button class="filter-chip active" onclick="setDistanceFilter(null)">Any</button>
       </div>
     </div>
     
@@ -1361,7 +1362,29 @@ input::placeholder { color: var(--muted); }
 // ─────────────────────────────────────────────
 // CONFIG & STATE
 // ─────────────────────────────────────────────
-const API = 'https://web-production-4615d.up.railway.app/api';
+// The pages are served by the backend itself, so the API lives on the same
+// origin. Opening the file directly (file://) falls back to a local server.
+const API_ORIGIN = window.GEARTRADE_API_ORIGIN
+  || (location.protocol === 'file:' ? 'http://localhost:8000' : location.origin);
+const API = API_ORIGIN + '/api';
+
+// Escape user-supplied text before it goes into innerHTML
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"'`]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','`':'&#96;'}[c]));
+}
+// Photo URLs from the API are either /uploads/... or https://...
+function rawPhotoUrl(p) {
+  const s = String(p || '');
+  if (s.startsWith('/uploads/')) return API_ORIGIN + s;
+  return /^https:\/\//.test(s) ? s : '';
+}
+function photoUrl(p) {
+  if (!p) return '';
+  const s = String(p);
+  if (s.startsWith('/uploads/')) return esc(API_ORIGIN + s);
+  if (/^https:\/\//.test(s)) return esc(s);
+  return '';
+}
 let isDemo = false;
 let currentUser = null;
 let deck = [];
@@ -1373,7 +1396,7 @@ let activeChatCar = null;
 let prevScreen = 'swipe';
 
 // Distance filter
-let maxDistanceFilter = 100; // Default 100 miles
+let maxDistanceFilter = null; // Default: any distance (users can narrow it in filters)
 
 // WebSocket for real-time chat
 let chatWs = null;
@@ -1382,14 +1405,8 @@ let typingTimeout = null;
 function initWebSocket() {
   if (isDemo || !localStorage.getItem('gt_token')) return;
   
-  // Skip WebSocket if using localhost API (testing locally)
-  if (API.includes('localhost')) {
-    console.log('⚠️ WebSocket disabled for localhost testing');
-    return;
-  }
-  
   const token = localStorage.getItem('gt_token');
-  const wsUrl = API.replace('https://', 'wss://').replace('http://', 'ws://').replace('/api', '');
+  const wsUrl = API_ORIGIN.replace('https://', 'wss://').replace('http://', 'ws://');
   chatWs = new WebSocket(`${wsUrl}/ws/chat/${token}`);
   
   chatWs.onopen = () => console.log('💬 WebSocket connected');
@@ -1404,7 +1421,8 @@ function initWebSocket() {
         const scroll = document.getElementById('messagesScroll');
         const div = document.createElement('div');
         div.className = 'msg them fade-up';
-        div.innerHTML = data.content + `<div class="msg-time">${formatTime(data.created_at)}</div>`;
+        div.innerHTML = esc(data.content) + `<div class="msg-time">${formatTime(data.created_at)}</div>`;
+        scroll.querySelector('.chat-empty')?.remove();
         scroll.appendChild(div);
         scroll.scrollTop = scroll.scrollHeight;
         
@@ -1546,18 +1564,25 @@ const DEMO_MATCHES = [
 // ─────────────────────────────────────────────
 // API HELPERS
 // ─────────────────────────────────────────────
+
+// Turn a FastAPI error body into a readable message
+function apiErrorMessage(body, fallback) {
+  const d = body && body.detail;
+  if (Array.isArray(d)) return d.map(x => (x.msg || '').replace(/^Value error, /, '')).filter(Boolean).join('. ') || fallback;
+  return d || fallback;
+}
 async function apiCall(endpoint, opts = {}) {
   const token = localStorage.getItem('gt_token');
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers['Authorization'] = 'Bearer ' + token;
   const res = await fetch(API + endpoint, { ...opts, headers });
-  if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.detail || 'Error'); }
+  if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(apiErrorMessage(e, 'Error')); }
   return res.json();
 }
 
 async function checkBackend() {
   try {
-    await fetch(API.replace('/api', '/'), { signal: AbortSignal.timeout(1500) });
+    await fetch(API + '/health', { signal: AbortSignal.timeout(3000) });
     return true;
   } catch { return false; }
 }
@@ -1753,12 +1778,13 @@ function toggleFilters() {
   panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
 }
 
-function setDistanceFilter(miles) {
+function setDistanceFilter(miles, ev) {
+  ev = ev || window.event;
   maxDistanceFilter = miles;
   
   // Update active state on chips
   document.querySelectorAll('.filter-chip').forEach(chip => chip.classList.remove('active'));
-  event.target.classList.add('active');
+  if (ev && ev.target) ev.target.classList.add('active');
   
   // Reload deck with new filter
   loadDeck();
@@ -1840,17 +1866,17 @@ function buildCard(car, stackPos) {
           `<div class="photo-dot${i === 0 ? ' active' : ''}"></div>`).join('')}</div>`
       : '';
     card.innerHTML = `
-      <img class="card-photo" id="cardPhoto_${car.id}" src="${photos[0]}" alt="${car.make} ${car.model}" loading="eager">
+      <img class="card-photo" id="cardPhoto_${car.id}" src="${photoUrl(photos[0])}" alt="${esc(car.make)} ${esc(car.model)}" loading="eager">
       <div class="card-gradient"></div>
       ${distanceBadge}
       ${dotsHtml}
       <div class="card-tap-hint">Tap for details</div>
       <div class="card-overlay">
-        <div class="card-overlay-year">${car.year} · ${car.make}</div>
-        <div class="card-overlay-name">${car.model}</div>
+        <div class="card-overlay-year">${car.year} · ${esc(car.make)}</div>
+        <div class="card-overlay-name">${esc(car.model)}</div>
         <div class="card-overlay-row">
           <div class="card-overlay-price">${priceStr}</div>
-          <div class="card-overlay-loc">📍 ${car.owner_location || '—'}</div>
+          <div class="card-overlay-loc">📍 ${esc(car.owner_location || '—')}</div>
         </div>
       </div>
       <div class="vote-label like" id="likeLabel_${car.id}">LIKE</div>
@@ -1858,16 +1884,16 @@ function buildCard(car, stackPos) {
     `;
   } else {
     card.innerHTML = `
-      <div class="card-emoji-fallback">${car.emoji || '🚗'}</div>
+      <div class="card-emoji-fallback">${esc(car.emoji || '🚗')}</div>
       <div class="card-gradient"></div>
       ${distanceBadge}
       <div class="card-tap-hint">Tap for details</div>
       <div class="card-overlay">
-        <div class="card-overlay-year">${car.year} · ${car.make}</div>
-        <div class="card-overlay-name">${car.model}</div>
+        <div class="card-overlay-year">${car.year} · ${esc(car.make)}</div>
+        <div class="card-overlay-name">${esc(car.model)}</div>
         <div class="card-overlay-row">
           <div class="card-overlay-price">${priceStr}</div>
-          <div class="card-overlay-loc">📍 ${car.owner_location || '—'}</div>
+          <div class="card-overlay-loc">📍 ${esc(car.owner_location || '—')}</div>
         </div>
       </div>
       <div class="vote-label like" id="likeLabel_${car.id}">LIKE</div>
@@ -1900,7 +1926,7 @@ function openDetail(car, photos) {
   const dots     = document.getElementById('detailPhotoDots');
 
   if (photos.length) {
-    mainImg.src = photos[0];
+    mainImg.src = rawPhotoUrl(photos[0]);
     mainImg.style.display = 'block';
     emojiDiv.style.display = 'none';
   } else {
@@ -1917,14 +1943,14 @@ function openDetail(car, photos) {
   // Thumbnail strip
   if (photos.length > 1) {
     strip.innerHTML = photos.map((p, i) =>
-      `<img class="detail-strip-thumb${i === 0 ? ' active' : ''}" src="${p}" data-idx="${i}">`
+      `<img class="detail-strip-thumb${i === 0 ? ' active' : ''}" src="${photoUrl(p)}" data-idx="${i}">`
     ).join('');
     strip.style.display = 'flex';
     strip.querySelectorAll('.detail-strip-thumb').forEach(t => {
       t.addEventListener('click', () => selectDetailPhoto(parseInt(t.dataset.idx), photos));
     });
   } else if (!photos.length) {
-    strip.innerHTML = `<div class="detail-strip-emoji">${car.emoji || '🚗'}</div>`;
+    strip.innerHTML = `<div class="detail-strip-emoji">${esc(car.emoji || '🚗')}</div>`;
     strip.style.display = 'flex';
   } else {
     strip.style.display = 'none';
@@ -1945,7 +1971,7 @@ function openDetail(car, photos) {
   const typeClass = car.listing_type === 'trade' ? 'gold' : car.listing_type === 'sale' ? 'green' : 'red';
   document.getElementById('detailChips').innerHTML = `
     <span class="detail-chip">📏 ${mileStr}</span>
-    <span class="detail-chip green">⭐ ${car.condition || '—'}</span>
+    <span class="detail-chip green">⭐ ${esc(car.condition || '—')}</span>
     <span class="detail-chip ${typeClass}">${typeLabel}</span>
   `;
 
@@ -1954,7 +1980,7 @@ function openDetail(car, photos) {
   const specsGrid = document.getElementById('detailSpecsGrid');
   if (car.specs && Object.keys(car.specs).length) {
     specsGrid.innerHTML = Object.entries(car.specs).map(([k, v]) =>
-      `<div class="detail-spec"><div class="detail-spec-label">${k}</div><div class="detail-spec-val">${v}</div></div>`
+      `<div class="detail-spec"><div class="detail-spec-label">${esc(k)}</div><div class="detail-spec-val">${esc(v)}</div></div>`
     ).join('');
     specsWrap.style.display = 'block';
   } else {
@@ -1979,7 +2005,7 @@ function openDetail(car, photos) {
 
 function selectDetailPhoto(idx, photos) {
   detailPhotoIdx = idx;
-  document.getElementById('detailMainPhoto').src = photos[idx];
+  document.getElementById('detailMainPhoto').src = rawPhotoUrl(photos[idx]);
   document.querySelectorAll('.detail-strip-thumb').forEach((t, i) =>
     t.classList.toggle('active', i === idx));
   document.querySelectorAll('#detailPhotoDots .photo-dot').forEach((d, i) =>
@@ -2130,7 +2156,7 @@ async function doSwipe(action, intent = 'buy') {
 function showMatchToast(car, matchedUser) {
   document.getElementById('toastMyEmoji').textContent = '🚗';
   document.getElementById('toastTheirEmoji').textContent = car.emoji || '🚗';
-  document.getElementById('toastSub').textContent = `You and ${matchedUser} both want to trade! Send a message to seal the deal.`;
+  document.getElementById('toastSub').textContent = `You're connected with ${matchedUser}. Send a message to seal the deal.`;
 
   document.getElementById('toastMessageBtn').onclick = () => {
     closeMatchToast();
@@ -2271,11 +2297,11 @@ async function loadMatches() {
     }
     
     return `
-    <div class="match-row ${m.unread_count > 0 ? 'unread' : ''}" onclick="openChat(${m.matched_user_id}, '${m.matched_username}', '${m.their_car}')">
-      <div class="match-avi">${m.their_emoji || '🚗'}</div>
+    <div class="match-row ${m.unread_count > 0 ? 'unread' : ''}" onclick="openChat(${m.matched_user_id}, '${esc(m.matched_username)}', '${esc(m.their_car)}')">
+      <div class="match-avi">${esc(m.their_emoji || '🚗')}</div>
       <div class="match-info">
-        <div class="match-name" onclick="event.stopPropagation(); openUserProfile('${m.matched_username}')" style="cursor:pointer;text-decoration:underline;text-decoration-color:rgba(245,242,236,0.3)">${m.matched_username}</div>
-        <div class="match-car">${m.their_car}${intentText}</div>
+        <div class="match-name" onclick="event.stopPropagation(); openUserProfile('${esc(m.matched_username)}')" style="cursor:pointer;text-decoration:underline;text-decoration-color:rgba(245,242,236,0.3)">${esc(m.matched_username)}</div>
+        <div class="match-car">${esc(m.their_car)}${intentText}</div>
       </div>
       <div class="match-meta">
         <div class="match-time">${formatDate(m.matched_at)}</div>
@@ -2325,7 +2351,7 @@ async function loadMessages() {
   } catch { msgs = []; }
 
   if (!msgs.length) {
-    scroll.innerHTML = `<div style="text-align:center;padding:40px 20px;color:var(--muted);font-size:14px">No messages yet. Say hello! 👋</div>`;
+    scroll.innerHTML = `<div class="chat-empty" style="text-align:center;padding:40px 20px;color:var(--muted);font-size:14px">No messages yet. Say hello! 👋</div>`;
     return;
   }
 
@@ -2333,7 +2359,7 @@ async function loadMessages() {
     const isMe = m.sender_id === currentUser.id;
     const div = document.createElement('div');
     div.className = 'msg ' + (isMe ? 'me' : 'them');
-    div.innerHTML = m.content + `<div class="msg-time">${formatTime(m.created_at)}</div>`;
+    div.innerHTML = esc(m.content) + `<div class="msg-time">${formatTime(m.created_at)}</div>`;
     scroll.appendChild(div);
   });
 
@@ -2349,7 +2375,8 @@ async function sendMessage() {
   const scroll = document.getElementById('messagesScroll');
   const div = document.createElement('div');
   div.className = 'msg me fade-up';
-  div.innerHTML = text + `<div class="msg-time">Just now</div>`;
+  div.innerHTML = esc(text) + `<div class="msg-time">Just now</div>`;
+  scroll.querySelector('.chat-empty')?.remove();
   scroll.appendChild(div);
   scroll.scrollTop = scroll.scrollHeight;
 
@@ -2464,7 +2491,7 @@ async function openUserProfile(username) {
   showScreen('user-profile');
   
   try {
-    const data = await apiCall(`/users/${username}`);
+    const data = await apiCall(`/users/${esc(username)}`);
     
     // Update header
     document.getElementById('profileDisplayName').textContent = data.user.username;
@@ -2501,11 +2528,11 @@ async function openUserProfile(username) {
       
       div.innerHTML = `
         <div style="width:100px;height:100px;border-radius:10px;background:var(--surface2);flex-shrink:0;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:48px">
-          ${photo ? `<img src="${photo}" style="width:100%;height:100%;object-fit:cover">` : car.emoji || '🚗'}
+          ${photo ? `<img src="${photoUrl(photo)}" style="width:100%;height:100%;object-fit:cover">` : car.emoji || '🚗'}
         </div>
         <div style="flex:1;display:flex;flex-direction:column;justify-content:center;gap:4px">
-          <div style="font-size:13px;color:var(--muted);font-weight:500">${car.year} · ${car.make}</div>
-          <div style="font-family:var(--serif);font-size:20px;line-height:1.1;margin-bottom:4px">${car.model}</div>
+          <div style="font-size:13px;color:var(--muted);font-weight:500">${car.year} · ${esc(car.make)}</div>
+          <div style="font-family:var(--serif);font-size:20px;line-height:1.1;margin-bottom:4px">${esc(car.model)}</div>
           <div style="font-size:16px;font-weight:700">${priceStr} <span style="font-size:13px;color:var(--muted);font-weight:400">· ${mileStr}</span></div>
         </div>
       `;
