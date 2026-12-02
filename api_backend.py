@@ -186,6 +186,9 @@ def init_database():
     cursor.execute("ALTER TABLE likes ADD COLUMN IF NOT EXISTS intent VARCHAR(10) DEFAULT 'buy'")
     cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS latitude FLOAT")
     cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS longitude FLOAT")
+    # Buyers can connect without a car of their own, so a match may have one car
+    cursor.execute("ALTER TABLE matches ALTER COLUMN car1_id DROP NOT NULL")
+    cursor.execute("ALTER TABLE matches ALTER COLUMN car2_id DROP NOT NULL")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(session_token)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(sender_id, receiver_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_cars_owner ON cars(owner_id)")
