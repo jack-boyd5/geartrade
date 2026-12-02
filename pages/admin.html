@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Moderation · GearTrade</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700;800&family=Saira+Stencil+One&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#1D2125; --plate:#262B30; --edge:#454C53; --line:#3A4147; --muted:#9BA2A9; --text:#ECE7DF; --amber:#E9A21A; --oxide:#E0563B; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 'Barlow', system-ui, sans-serif; }
+  header { display:flex; align-items:center; justify-content:space-between; padding:16px 24px; border-bottom:2px solid var(--line); }
+  .mark { font-family:'Saira Stencil One', sans-serif; font-size:22px; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px; }
+  h1 { font-family:'Barlow Condensed', sans-serif; font-weight:800; font-size:38px; margin:0 0 4px; }
+  h2 { font-family:'Barlow Condensed', sans-serif; font-weight:700; font-size:26px; margin:34px 0 10px; }
+  .muted { color:var(--muted); }
+  .item { background:var(--plate); border:1px solid var(--line); border-left:4px solid var(--amber); padding:14px 16px; margin-bottom:10px; border-radius:3px; }
+  .row { display:flex; gap:16px; flex-wrap:wrap; align-items:baseline; }
+  .kind { font-family:'Barlow Condensed', sans-serif; font-weight:700; font-size:19px; }
+  .content { margin:8px 0; padding:10px 12px; background:#1A1D20; border-radius:2px; white-space:pre-wrap; word-break:break-word; }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  button { padding:9px 14px; border-radius:3px; border:1px solid var(--edge); background:#2E3439; color:var(--text); font:700 16px 'Barlow Condensed', sans-serif; cursor:pointer; }
+  button.danger { color:var(--oxide); }
+  button.primary { background:var(--amber); color:#1D1A12; border-color:var(--amber); }
+  button:focus-visible, input:focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
+  form { max-width:360px; }
+  label { display:block; color:var(--muted); font-weight:600; margin:14px 0 6px; }
+  input { width:100%; padding:12px; background:var(--plate); color:var(--text); border:1px solid var(--line); border-radius:3px; font:16px 'Barlow', sans-serif; }
+  .err { color:var(--oxide); margin-top:10px; }
+  .empty { color:var(--muted); padding:14px 0; }
+</style>
+</head>
+<body>
+<header><span class="mark">GearTrade</span><span class="muted" id="who"></span></header>
+<main>
+  <section id="login" hidden>
+    <h1>Moderation</h1>
+    <p class="muted">Sign in with an admin account.</p>
+    <form id="loginForm">
+      <label for="u">Username</label><input id="u" autocomplete="username">
+      <label for="p">Password</label><input id="p" type="password" autocomplete="current-password">
+      <button class="primary" style="margin-top:16px;width:100%">Sign in</button>
+      <div class="err" id="loginErr"></div>
+    </form>
+  </section>
+
+  <section id="panel" hidden>
+    <h1>Moderation</h1>
+    <p class="muted">Apple requires reports to be handled promptly. The terms promise review within 24 hours.</p>
+    <h2>Open reports <span class="muted" id="reportCount"></span></h2>
+    <div id="reports"></div>
+    <h2>Support requests <span class="muted" id="supportCount"></span></h2>
+    <div id="support"></div>
+  </section>
+</main>
+<script>
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let token = localStorage.getItem('gt_token');
+const api = (path, opts = {}) => fetch('/api' + path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
+
+async function start() {
+  if (!token) return showLogin();
+  const me = await api('/auth/me');
+  if (!me.ok) return showLogin();
+  const u = await me.json();
+  if (!u.is_admin) return showLogin(`${u.username} isn't an admin account.`);
+  document.getElementById('who').textContent = 'Signed in as ' + u.username;
+  document.getElementById('login').hidden = true;
+  document.getElementById('panel').hidden = false;
+  load();
+}
+function showLogin(msg) {
+  document.getElementById('login').hidden = false;
+  document.getElementById('panel').hidden = true;
+  document.getElementById('loginErr').textContent = msg || '';
+}
+document.getElementById('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const r = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: document.getElementById('u').value.trim(), password: document.getElementById('p').value }) });
+  if (!r.ok) { document.getElementById('loginErr').textContent = 'Wrong username or password.'; return; }
+  const d = await r.json();
+  token = d.token; localStorage.setItem('gt_token', token);
+  start();
+});
+
+const ACTIONS = {
+  car: [['remove_car', 'Remove listing', 'danger']],
+  message: [['delete_message', 'Delete message', 'danger']],
+  user: [],
+};
+async function load() {
+  const rr = await (await api('/admin/reports')).json();
+  const list = document.getElementById('reports');
+  document.getElementById('reportCount').textContent = `(${rr.reports.length})`;
+  list.innerHTML = rr.reports.length ? rr.reports.map(r => `
+    <div class="item">
+      <div class="row">
+        <span class="kind">${esc(r.reason)}</span>
+        <span class="muted">${esc(r.target_type)} #${r.target_id} · reported ${new Date(r.created_at + 'Z').toLocaleString()} by ${esc(r.reporter_username || 'deleted account')}</span>
+      </div>
+      <div class="muted">Posted by <strong>${esc(r.reported_username || 'deleted account')}</strong>${r.reported_suspended ? ' (suspended)' : ''}</div>
+      <div class="content">${esc(r.content)}</div>
+      ${r.details ? `<div class="muted">Reporter's note: ${esc(r.details)}</div>` : ''}
+      <div class="actions">
+        ${(ACTIONS[r.target_type] || []).map(([a, label, cls]) => `<button class="${cls}" onclick="resolve(${r.id}, '${a}')">${label}</button>`).join('')}
+        ${r.reported_suspended ? '' : `<button class="danger" onclick="resolve(${r.id}, 'suspend_user')">Suspend user</button>`}
+        <button onclick="resolve(${r.id}, 'dismiss')">Dismiss</button>
+      </div>
+    </div>`).join('') : '<div class="empty">No open reports.</div>';
+
+  const sr = await (await api('/admin/support')).json();
+  document.getElementById('supportCount').textContent = `(${sr.requests.length})`;
+  document.getElementById('support').innerHTML = sr.requests.length ? sr.requests.map(s => `
+    <div class="item">
+      <div class="row"><span class="kind"><a href="mailto:${esc(s.email)}" style="color:inherit">${esc(s.email)}</a></span>
+      <span class="muted">${s.username ? 'user ' + esc(s.username) + ' · ' : ''}${new Date(s.created_at + 'Z').toLocaleString()}</span></div>
+      <div class="content">${esc(s.message)}</div>
+      <div class="actions"><button onclick="handled(${s.id})">Mark handled</button></div>
+    </div>`).join('') : '<div class="empty">No open support requests.</div>';
+}
+async function resolve(id, action) {
+  if (action === 'suspend_user' && !confirm('Suspend this user? They will be signed out and their cars hidden.')) return;
+  const r = await api(`/admin/reports/${id}/resolve`, { method: 'POST', body: JSON.stringify({ action }) });
+  if (!r.ok) alert((await r.json()).detail || 'Failed');
+  load();
+}
+async function handled(id) { await api(`/admin/support/${id}/handled`, { method: 'POST' }); load(); }
+start();
+</script>
+</body>
+</html>

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Support · GearTrade</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@700;800&family=Saira+Stencil+One&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#1D2125; --plate:#262B30; --edge:#454C53; --muted:#9BA2A9; --text:#ECE7DF; --amber:#E9A21A; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.6 'Barlow', system-ui, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 32px 22px 80px; }
+  .mark { font-family:'Saira Stencil One', sans-serif; color:var(--amber); font-size:20px; text-decoration:none; }
+  h1 { font-family:'Barlow Condensed', sans-serif; font-weight:800; font-size:46px; line-height:1; margin:28px 0 10px; }
+  h2 { font-family:'Barlow Condensed', sans-serif; font-weight:700; font-size:24px; margin:34px 0 8px; }
+  p, li { color:#D9D4CC; }
+  a { color:var(--amber); }
+  label { display:block; font-weight:600; color:var(--muted); margin:16px 0 6px; }
+  input, textarea { width:100%; padding:13px 14px; background:var(--plate); color:var(--text); border:1px solid #3A4147; border-radius:3px; font:16px 'Barlow', sans-serif; }
+  input:focus, textarea:focus { outline:none; border-color:var(--amber); }
+  textarea { min-height:150px; resize:vertical; }
+  button { margin-top:18px; width:100%; padding:15px; border:0; border-radius:3px; background:var(--amber); color:#1D1A12; font:700 19px 'Barlow Condensed', sans-serif; cursor:pointer; box-shadow: inset 0 -3px 0 rgba(0,0,0,.25); }
+  button:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
+  .status { margin-top:14px; min-height:1.5em; }
+  .ok { color:var(--amber); } .err { color:#E0563B; }
+  dt { font-weight:600; margin-top:14px; } dd { margin:2px 0 0; color:#D9D4CC; }
+  nav { margin-top:48px; padding-top:16px; border-top:2px solid #3A4147; display:flex; gap:20px; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<main>
+  <a class="mark" href="/">GearTrade</a>
+  <h1>Support</h1>
+  <p>Questions, problems with a deal, or something you need taken down? Send us a message and we'll reply by email, usually within a day.</p>
+  <p id="emailLine" hidden>You can also email <a id="emailLink" href="#"></a>.</p>
+
+  <form id="supportForm" novalidate>
+    <label for="email">Your email</label>
+    <input id="email" type="email" autocomplete="email" required>
+    <label for="message">How can we help?</label>
+    <textarea id="message" required></textarea>
+    <button type="submit" id="sendBtn">Send message</button>
+    <div class="status" id="status" role="status"></div>
+  </form>
+
+  <h2>Quick answers</h2>
+  <dl>
+    <dt>How do I delete my account?</dt>
+    <dd>In the app, open Garage → Delete account and confirm with your password. It's permanent.</dd>
+    <dt>Someone is harassing me or a listing looks like a scam.</dt>
+    <dd>Use Report on the listing or in the chat, and Block the user. We review every report within 24 hours.</dd>
+    <dt>How does a deal open?</dt>
+    <dd>If you pick "Buy it," you're connected with the seller right away. If you offer a trade, the deal opens once the owner also wants one of your cars.</dd>
+  </dl>
+
+  <nav><a href="/">Back to GearTrade</a><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav>
+</main>
+<script>
+  fetch('/api/support/info').then(r => r.json()).then(d => {
+    if (d.email) {
+      const a = document.getElementById('emailLink');
+      a.textContent = d.email; a.href = 'mailto:' + d.email;
+      document.getElementById('emailLine').hidden = false;
+    }
+  }).catch(() => {});
+  document.getElementById('supportForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const status = document.getElementById('status');
+    const btn = document.getElementById('sendBtn');
+    const email = document.getElementById('email').value.trim();
+    const message = document.getElementById('message').value.trim();
+    if (!email || message.length < 5) { status.className = 'status err'; status.textContent = 'Add your email and a short message.'; return; }
+    btn.disabled = true; btn.textContent = 'Sending…';
+    try {
+      const token = localStorage.getItem('gt_token');
+      const r = await fetch('/api/support', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify({ email, message }) });
+      if (!r.ok) throw new Error();
+      status.className = 'status ok'; status.textContent = "Message sent. We'll reply to " + email + '.';
+      document.getElementById('message').value = '';
+    } catch {
+      status.className = 'status err'; status.textContent = "Couldn't send that. Check your email address and try again.";
+    } finally { btn.disabled = false; btn.textContent = 'Send message'; }
+  });
+</script>
+</body>
+</html>
