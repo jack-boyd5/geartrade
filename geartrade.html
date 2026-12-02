@@ -6,7 +6,8 @@
 <title>GearTrade</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🚗</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700;800&family=Saira+Stencil+One&display=swap" rel="stylesheet">
 <style>
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
@@ -996,6 +997,218 @@ input::placeholder { color: var(--muted); }
   transition: transform 0.1s;
 }
 .detail-nope-btn:active { transform: scale(0.97); }
+
+/* ═══════════════════════════════════════════════════════════
+   INDUSTRIAL THEME — service bay
+   Gunmetal floor, plate-steel surfaces, one riveted data plate
+   per car. Amber = "I want it", oxide red = "Pass". Nothing else
+   gets color.
+   ═══════════════════════════════════════════════════════════ */
+:root {
+  --black:   #1D2125;   /* gunmetal: app background */
+  --surface: #262B30;   /* plate steel: panels, inputs */
+  --surface2:#2C3237;
+  --edge:    #454C53;   /* bead-blast: edges, rivets */
+  --border:  #3A4147;
+  --muted:   #9BA2A9;   /* primer */
+  --white:   #ECE7DF;   /* chalk */
+  --red:     #E9A21A;   /* caution amber: the action color (kept var name for old rules) */
+  --amber:   #E9A21A;
+  --amber-ink:#1D1A12;
+  --oxide:   #B5432C;   /* redline: pass / destructive only */
+  --green:   #E9A21A;
+  --gold:    #E9A21A;
+  --sans:    'Barlow', system-ui, sans-serif;
+  --serif:   'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --stencil: 'Saira Stencil One', 'Barlow Condensed', sans-serif;
+}
+#app::before { display: none; }
+html, body, #app { background: var(--black); }
+body { font-feature-settings: "tnum" 1; }
+
+/* Type: condensed for names and numbers, plain Barlow for reading */
+.wordmark { font-family: var(--stencil); font-size: 24px; letter-spacing: 0.02em; }
+.wordmark span { color: inherit; font-style: normal; }
+.topbar { border-bottom: 2px solid var(--border); background: var(--black); }
+.icon-btn { border-radius: 3px !important; background: var(--surface) !important; border: 1px solid var(--edge) !important; color: var(--white) !important; }
+.icon-btn:focus-visible, .btn:focus-visible, .swipe-btn:focus-visible, .nav-item:focus-visible, .filter-chip:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+/* Buttons: hard edges, pressed-in feel */
+.btn { border-radius: 3px; font-family: var(--serif); font-weight: 700; font-size: 19px; letter-spacing: 0.02em; }
+.btn-primary { background: var(--amber); color: var(--amber-ink); box-shadow: inset 0 -3px 0 rgba(0,0,0,0.25); }
+.btn-ghost, .btn-steel { background: var(--surface); color: var(--white); border: 1px solid var(--edge); box-shadow: inset 0 -3px 0 rgba(0,0,0,0.25); }
+.btn:active { transform: translateY(1px); box-shadow: none; }
+input, textarea, select { border-radius: 3px !important; background: var(--surface) !important; border: 1px solid var(--border) !important; }
+input:focus, textarea:focus, select:focus { border-color: var(--amber) !important; }
+.field-label { text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 600; color: var(--muted); }
+.filter-chip { border-radius: 3px; font-family: var(--serif); font-size: 16px; }
+.filter-chip.active { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); }
+.error-pill { border-radius: 3px; }
+
+/* Sign-in */
+.auth-hero { text-align: left; padding: 56px 28px 32px; }
+.auth-mark { font-family: var(--stencil); font-size: 22px; color: var(--amber); margin-bottom: 36px; }
+.auth-headline { font-family: var(--serif); font-weight: 800; font-size: 50px; line-height: 0.95; letter-spacing: -0.01em; margin-bottom: 18px; max-width: 12ch; }
+.auth-sub { margin: 0; max-width: 34ch; font-size: 16px; color: var(--muted); }
+.auth-toggle button { color: var(--amber); }
+
+/* ── The car: photo bay + riveted data plate ── */
+.card-counter { font-family: var(--serif); font-size: 15px; font-weight: 600; letter-spacing: 0.02em; color: var(--muted); }
+.car-card {
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  box-shadow: 0 14px 30px rgba(0,0,0,0.45);
+  display: flex; flex-direction: column;
+}
+.card-media { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #15181B; }
+.card-photo { position: absolute; inset: 0; }
+.card-emoji-fallback {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 39px, rgba(255,255,255,0.035) 39px 40px),
+    repeating-linear-gradient(0deg, transparent 0 39px, rgba(255,255,255,0.035) 39px 40px),
+    #181B1E;
+}
+.card-emoji-fallback span { font-size: 84px; filter: grayscale(0.2); }
+.card-emoji-fallback small { font-size: 13px; color: var(--muted); }
+.card-gradient, .card-overlay { display: none; }
+.card-distance, .card-tap-hint {
+  position: absolute; top: 12px;
+  background: rgba(21,24,27,0.88); border: 1px solid var(--edge); border-radius: 2px;
+  padding: 4px 9px; font-family: var(--serif); font-size: 14px; font-weight: 600; color: var(--white);
+  backdrop-filter: none; pointer-events: none;
+}
+.card-distance { left: 12px; }
+.card-tap-hint { right: 12px; }
+.photo-dots { top: auto; bottom: 10px; }
+.photo-dot { border-radius: 0; width: 14px; height: 3px; }
+.photo-dot.active { transform: none; background: var(--amber); }
+
+.data-plate {
+  position: relative; flex-shrink: 0;
+  padding: 14px 18px 12px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255,255,255,0.018) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, #343B41 0%, #2A3035 100%);
+  border-top: 2px solid #1A1D20;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
+}
+/* rivets */
+.data-plate::before, .data-plate::after {
+  content: ''; position: absolute; top: 10px; width: 7px; height: 7px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #8E979F 0%, #4E565D 55%, #2A2F33 100%);
+  box-shadow: 0 1px 0 rgba(0,0,0,0.5);
+}
+.data-plate::before { left: 8px; }
+.data-plate::after { right: 8px; }
+.plate-title { padding: 0 6px; margin-bottom: 10px; }
+.plate-make { font-size: 14px; color: var(--muted); font-weight: 500; }
+.plate-model { font-family: var(--serif); font-weight: 800; font-size: 32px; line-height: 1; letter-spacing: -0.005em; color: var(--white); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plate-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  border: 1px solid #1A1D20; background: #1A1D20; gap: 1px; margin: 0;
+}
+.plate-grid > div { background: #2E3439; padding: 6px 8px 7px; min-width: 0; }
+.plate-grid dt { font-size: 11px; color: var(--muted); font-weight: 500; }
+.plate-grid dd { margin: 1px 0 0; font-family: var(--serif); font-weight: 700; font-size: 18px; line-height: 1.1; color: var(--white); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plate-grid > div:first-child dd { color: var(--amber); }
+.plate-foot { padding: 8px 6px 0; font-size: 13px; color: var(--muted); }
+
+/* Inspection stamps while dragging */
+.vote-label {
+  top: 22px; padding: 4px 14px 2px; border-radius: 2px; background: transparent !important;
+  font-family: var(--stencil); font-weight: 400; font-size: 34px; letter-spacing: 0.04em;
+  border: 4px solid currentColor; mix-blend-mode: normal;
+}
+.vote-label.like { color: var(--amber); right: 16px; transform: rotate(10deg); }
+.vote-label.nope { color: #E0563B; left: 16px; transform: rotate(-10deg); }
+
+/* Controls: two hard levers, not a heart */
+.swipe-actions { gap: 10px; padding: 14px 16px 14px; width: 100%; max-width: 412px; margin: 0 auto; }
+.swipe-btn {
+  border-radius: 3px; height: 56px; width: auto !important;
+  font-family: var(--serif); font-weight: 700; font-size: 20px; letter-spacing: 0.02em;
+  box-shadow: inset 0 -4px 0 rgba(0,0,0,0.28) !important;
+  gap: 8px;
+}
+.swipe-btn:active { transform: translateY(2px); box-shadow: inset 0 -1px 0 rgba(0,0,0,0.28) !important; }
+.btn-nope { flex: 1; background: var(--surface); border: 1px solid var(--edge); color: #E0563B; }
+.btn-like { flex: 1.6; background: var(--amber); color: var(--amber-ink); border: none; }
+
+.empty-deck h3 { font-family: var(--serif); font-weight: 800; font-size: 30px; line-height: 1.05; }
+.empty-deck .big-icon { display: none; }
+
+/* Bottom nav */
+.bottomnav { background: #191C1F; border-top: 2px solid var(--border); backdrop-filter: none; }
+.nav-item { font-family: var(--serif); font-size: 14px; font-weight: 600; letter-spacing: 0.02em; }
+.nav-item.active::after { width: 100%; left: 0; transform: none; height: 3px; border-radius: 0; background: var(--amber); }
+.nav-badge { border-radius: 2px; background: var(--amber); color: var(--amber-ink); }
+
+/* Deals list */
+.match-row { border-radius: 3px; border-color: var(--border); }
+.match-row::before { background: var(--amber); width: 4px; }
+.match-avi { border-radius: 3px; background: #181B1E; }
+.match-name { font-family: var(--serif); font-size: 19px; font-weight: 700; }
+.match-unread-dot { border-radius: 1px; background: var(--amber); }
+.no-matches h3, .matches-header h2 { font-family: var(--serif); font-weight: 800; }
+.no-matches .big-icon { display: none; }
+
+/* Chat */
+.msg { border-radius: 3px !important; }
+.msg.me { background: var(--amber) !important; color: var(--amber-ink) !important; }
+.msg.them { background: var(--surface) !important; border: 1px solid var(--border); }
+.chat-input { border-radius: 3px !important; }
+.send-btn { border-radius: 3px !important; background: var(--amber) !important; color: var(--amber-ink) !important; }
+.back-btn { border-radius: 3px !important; }
+.chat-trade-chip { border-radius: 2px !important; }
+
+/* Garage (profile) */
+.profile-avi { border-radius: 4px !important; background: var(--surface) !important; border: 1px solid var(--edge); color: var(--amber) !important; font-family: var(--serif) !important; font-weight: 800; }
+.profile-username { font-family: var(--serif); font-weight: 800; }
+.stat-box { border-radius: 3px !important; background: var(--surface) !important; }
+.stat-num { font-family: var(--serif) !important; font-weight: 800; color: var(--white); }
+.stat-lbl { text-transform: none; letter-spacing: 0; font-size: 13px; }
+.section-title { text-transform: none !important; letter-spacing: 0 !important; font-family: var(--serif); font-size: 18px !important; font-weight: 700 !important; color: var(--muted) !important; }
+.menu-item { border-radius: 3px !important; }
+.mi-icon { display: none !important; }
+.menu-item.danger { color: #E0563B !important; }
+
+/* Deal opened (was "It's a Match") */
+.match-toast { background: rgba(17,19,22,0.94); backdrop-filter: none; }
+.match-card { border-radius: 4px; border: 1px solid var(--edge); background: linear-gradient(180deg, #343B41 0%, #2A3035 100%); text-align: left; position: relative; transition: transform 0.25s ease-out; transform: translateY(16px); }
+.match-toast.show .match-card { transform: none; }
+.match-card::before, .match-card::after {
+  content: ''; position: absolute; top: 12px; width: 8px; height: 8px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #8E979F 0%, #4E565D 55%, #2A2F33 100%);
+}
+.match-card::before { left: 12px; } .match-card::after { right: 12px; }
+.match-cars { justify-content: flex-start; font-size: 44px; gap: 14px; }
+.match-vs { font-size: 26px; color: var(--amber); }
+.match-headline { font-family: var(--serif); font-weight: 800; font-size: 40px; line-height: 1; }
+
+/* Car detail page */
+.detail-model, .detail-price { font-family: var(--serif); font-weight: 800; }
+.detail-price { color: var(--amber); }
+.detail-chip, .detail-spec { border-radius: 2px !important; }
+.detail-section-label, .detail-spec-label { text-transform: none !important; letter-spacing: 0 !important; font-size: 13px !important; }
+.detail-like-btn { border-radius: 3px; background: var(--amber); color: var(--amber-ink); font-family: var(--serif); font-size: 20px; box-shadow: inset 0 -4px 0 rgba(0,0,0,0.28); }
+.detail-nope-btn { border-radius: 3px; color: #E0563B; border-color: var(--edge); font-family: var(--serif); font-size: 20px; }
+.detail-action-bar { background: #191C1F; border-top: 2px solid var(--border); }
+.detail-back-btn { border-radius: 3px !important; }
+.detail-strip-thumb { border-radius: 2px !important; }
+.demo-banner { border-radius: 0; background: var(--amber); color: var(--amber-ink); font-family: var(--serif); }
+
+
+.btn-text { background: none; color: var(--muted); box-shadow: none; font-family: var(--sans); font-weight: 600; font-size: 15px; padding: 10px; }
+.deal-kind { display: block; margin-top: 2px; font-size: 12px; color: var(--amber); }
+.detail-owner-avi { border-radius: 3px; background: var(--surface); border: 1px solid var(--edge); color: var(--amber); font-weight: 800; }
+.detail-chip { background: var(--surface) !important; border: 1px solid var(--edge) !important; color: var(--white) !important; font-family: var(--serif); font-size: 15px !important; font-weight: 600; }
+.match-car { white-space: normal; }
+@media (prefers-reduced-motion: reduce) {
+  .match-card, .match-toast, .car-card { transition: none !important; }
+}
 </style>
 </head>
 <body>
@@ -1007,8 +1220,9 @@ input::placeholder { color: var(--muted); }
   <!-- ═══ AUTH SCREEN ═══ -->
   <div class="screen active" id="screen-auth" style="overflow-y:auto;-webkit-overflow-scrolling:touch;">
     <div class="auth-hero">
-      <div class="auth-headline">Trade<br>your <em>ride.</em></div>
-      <p class="auth-sub">The smartest way to swap, sell, and score your dream car.</p>
+      <div class="auth-mark">GearTrade</div>
+      <h1 class="auth-headline">Trade the car you have for the car you want.</h1>
+      <p class="auth-sub">Browse cars near you, say whether you'd trade or buy, and work out the deal with the owner.</p>
     </div>
 
     <div class="error-pill" id="authError"></div>
@@ -1040,7 +1254,7 @@ input::placeholder { color: var(--muted); }
         <input type="password" id="signupPassword" placeholder="••••••••" autocomplete="new-password">
       </div>
       <div>
-        <div class="field-label">Location (City, State)</div>
+        <div class="field-label">Location (city, state)</div>
         <input type="text" id="signupLocation" placeholder="Detroit, MI" autocomplete="address-level2">
       </div>
       <button class="btn btn-primary" id="signupBtn">Create Account</button>
@@ -1053,8 +1267,8 @@ input::placeholder { color: var(--muted); }
     <div class="topbar">
       <div class="wordmark">Gear<span>Trade</span></div>
       <div class="topbar-right">
-        <button class="icon-btn" onclick="toggleFilters()" title="Filters" id="filterBtn">⚙️</button>
-        <button class="icon-btn" onclick="showAddCar()" title="Add car">＋</button>
+        <button class="icon-btn" onclick="toggleFilters()" title="Distance filter" aria-label="Distance filter" id="filterBtn"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><rect x="14" y="4" width="4" height="4"/><rect x="8" y="10" width="4" height="4"/><rect x="16" y="16" width="4" height="4"/></svg></button>
+        <button class="icon-btn" onclick="showAddCar()" title="List a car" aria-label="List a car"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
     </div>
     
@@ -1074,16 +1288,15 @@ input::placeholder { color: var(--muted); }
       <div class="card-counter" id="cardCounter"></div>
       <div class="card-stack" id="cardStack">
         <div class="empty-deck" id="emptyDeck" style="display:none">
-          <div class="big-icon">🏁</div>
-          <h3>All caught up</h3>
-          <p>No more cars to browse right now. Add your own car or check back later.</p>
-          <button class="btn btn-primary" style="margin-top:8px;width:auto;padding:14px 28px" onclick="refreshDeck()">Refresh</button>
+          <h3>You've seen every car on the lot</h3>
+          <p>List your own car so others can find it, or widen the distance filter.</p>
+          <button class="btn btn-primary" style="margin-top:8px;width:auto;padding:14px 28px" onclick="refreshDeck()">Check for new cars</button>
         </div>
       </div>
     </div>
     <div class="swipe-actions" id="swipeActions">
-      <button class="swipe-btn btn-nope" onclick="doSwipe('nope')" title="Pass">✕</button>
-      <button class="swipe-btn btn-like" onclick="handleLike()" title="Like">♥</button>
+      <button class="swipe-btn btn-nope" onclick="doSwipe('nope')"><span aria-hidden="true">✕</span> Pass</button>
+      <button class="swipe-btn btn-like" onclick="handleLike()">I want it</button>
     </div>
   </div>
 
@@ -1106,7 +1319,7 @@ input::placeholder { color: var(--muted); }
         <div class="chat-peer-name" id="chatPeerName"></div>
         <div class="chat-peer-car" id="chatPeerCar"></div>
       </div>
-      <div class="chat-trade-chip" id="chatTradeChip">🤝 Trade Details</div>
+      <div class="chat-trade-chip" id="chatTradeChip">Deal details</div>
     </div>
     <div class="messages-scroll" id="messagesScroll"></div>
     <div class="chat-input-bar">
@@ -1128,15 +1341,15 @@ input::placeholder { color: var(--muted); }
           <div class="profile-loc" id="profileLoc">📍 Set your location</div>
         </div>
         <div class="stats-row">
-          <div class="stat-box"><div class="stat-num" id="statMatches">–</div><div class="stat-lbl">Matches</div></div>
-          <div class="stat-box"><div class="stat-num" id="statLikes">–</div><div class="stat-lbl">Likes</div></div>
+          <div class="stat-box"><div class="stat-num" id="statMatches">–</div><div class="stat-lbl">Deals</div></div>
+          <div class="stat-box"><div class="stat-num" id="statLikes">–</div><div class="stat-lbl">Interested</div></div>
           <div class="stat-box"><div class="stat-num" id="statCars">–</div><div class="stat-lbl">Cars</div></div>
         </div>
         <div class="section-title">Account</div>
         <div class="menu-list">
-          <div class="menu-item" onclick="showAddCar()"><span class="mi-icon">🚗</span> My Garage<span class="mi-arrow">›</span></div>
-          <div class="menu-item" onclick="showEditProfile()"><span class="mi-icon">✏️</span> Edit Profile<span class="mi-arrow">›</span></div>
-          <div class="menu-item"><span class="mi-icon">🔔</span> Notifications<span class="mi-arrow">›</span></div>
+          <div class="menu-item" onclick="showAddCar()"><span class="mi-icon">＋</span> List a car<span class="mi-arrow">›</span></div>
+          <div class="menu-item" onclick="showEditProfile()"><span class="mi-icon">✎</span> Edit profile<span class="mi-arrow">›</span></div>
+          <div class="menu-item"><span class="mi-icon">◎</span> Notifications<span class="mi-arrow">›</span></div>
           <div class="menu-item"><span class="mi-icon">❓</span> Help & Support<span class="mi-arrow">›</span></div>
         </div>
         <div class="section-title">Legal</div>
@@ -1172,7 +1385,7 @@ input::placeholder { color: var(--muted); }
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:32px">
         <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;text-align:center">
           <div style="font-size:24px;font-weight:700;margin-bottom:4px" id="profileStatMatches">0</div>
-          <div style="font-size:12px;color:var(--muted);font-weight:600">Matches</div>
+          <div style="font-size:12px;color:var(--muted);font-weight:600">Deals</div>
         </div>
         <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;text-align:center">
           <div style="font-size:24px;font-weight:700;margin-bottom:4px" id="profileStatCars">0</div>
@@ -1194,16 +1407,16 @@ input::placeholder { color: var(--muted); }
   <nav class="bottomnav" id="bottomNav" style="display:none">
     <button class="nav-item active" id="nav-swipe" onclick="showScreen('swipe')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 2a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4h10z"/><path d="M8 12l3 3 5-5"/></svg>
-      Discover
+      Lot
     </button>
     <button class="nav-item" id="nav-matches" onclick="showScreen('matches')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-      Matches
+      Deals
       <span class="nav-badge" id="navBadge" style="display:none"></span>
     </button>
     <button class="nav-item" id="nav-profile" onclick="showScreen('profile')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
-      Profile
+      Garage
     </button>
   </nav>
 
@@ -1252,19 +1465,19 @@ input::placeholder { color: var(--muted); }
     <!-- Sticky bottom actions -->
     <div class="detail-action-bar">
       <button class="detail-nope-btn" id="detailNopeBtn">✕ Pass</button>
-      <button class="detail-like-btn" id="detailLikeBtn">♥ I Want This</button>
+      <button class="detail-like-btn" id="detailLikeBtn">I want it</button>
     </div>
   </div>
 
   <!-- ═══ MATCH TOAST ═══ -->
   <div class="match-toast" id="matchToast">
     <div class="match-card">
-      <div class="match-cars"><span id="toastMyEmoji">🚗</span><span class="match-vs">❤️</span><span id="toastTheirEmoji">🚗</span></div>
-      <div class="match-headline">It's a Match!</div>
-      <div class="match-sub" id="toastSub">You and someone both liked each other's cars.</div>
+      <div class="match-cars"><span id="toastMyEmoji">🚗</span><span class="match-vs" aria-hidden="true">⇄</span><span id="toastTheirEmoji">🚗</span></div>
+      <div class="match-headline">Deal opened</div>
+      <div class="match-sub" id="toastSub">You're connected with the owner.</div>
       <div class="match-actions">
-        <button class="btn btn-primary" id="toastMessageBtn">💬 Send a Message</button>
-        <button class="btn btn-ghost" onclick="closeMatchToast()">Keep Swiping</button>
+        <button class="btn btn-primary" id="toastMessageBtn">Message the owner</button>
+        <button class="btn btn-ghost" onclick="closeMatchToast()">Back to the lot</button>
       </div>
     </div>
   </div>
@@ -1272,16 +1485,16 @@ input::placeholder { color: var(--muted); }
   <!-- ═══ INTENT SELECTION MODAL ═══ -->
   <div class="match-toast" id="intentModal">
     <div class="match-card">
-      <div class="match-headline" style="font-size:22px;margin-bottom:12px">How do you want this car?</div>
+      <div class="match-headline" style="font-size:26px;margin-bottom:8px">How do you want this car?</div>
       <div class="match-sub" style="margin-bottom:24px;font-size:15px" id="intentCarName">2023 Ford Mustang</div>
       <div class="match-actions" style="gap:12px">
         <button class="btn btn-primary" onclick="confirmIntent('trade')" style="display:flex;align-items:center;justify-content:center;gap:8px">
-          <span style="font-size:20px">🔄</span> Trade for it
+          Trade my car for it
         </button>
-        <button class="btn btn-primary" onclick="confirmIntent('buy')" style="display:flex;align-items:center;justify-content:center;gap:8px">
-          <span style="font-size:20px">💰</span> Buy it
+        <button class="btn btn-steel" onclick="confirmIntent('buy')" style="display:flex;align-items:center;justify-content:center;gap:8px">
+          Buy it
         </button>
-        <button class="btn btn-ghost" onclick="closeIntentModal()">Cancel</button>
+        <button class="btn btn-text" onclick="closeIntentModal()">Cancel</button>
       </div>
     </div>
   </div>
@@ -1834,7 +2047,7 @@ function renderDeck() {
 
   empty.style.display = 'none';
   actions.style.display = 'flex';
-  counter.textContent = remaining + ' cars near you';
+  counter.textContent = remaining + (remaining === 1 ? ' car' : ' cars') + ' on the lot';
 
   // Render up to 3 cards (back to front)
   const visible = Math.min(3, remaining);
@@ -1856,50 +2069,42 @@ function buildCard(car, stackPos) {
                : [];
 
   const priceStr = '$' + (car.price || 0).toLocaleString();
-  const distanceBadge = car.distance_miles 
-    ? `<div style="position:absolute;top:16px;left:16px;background:rgba(0,0,0,0.7);backdrop-filter:blur(8px);padding:6px 12px;border-radius:20px;font-size:13px;font-weight:600;color:white">${car.distance_miles} mi away</div>`
+  const milesStr = car.mileage != null ? Number(car.mileage).toLocaleString() : '—';
+  const dealStr = { trade: 'Trade', sale: 'Sale', both: 'Both' }[car.listing_type] || 'Both';
+  const distanceBadge = car.distance_miles != null
+    ? `<div class="card-distance">${car.distance_miles} mi away</div>`
     : '';
+  const dotsHtml = photos.length > 1
+    ? `<div class="photo-dots">${photos.map((_, i) =>
+        `<div class="photo-dot${i === 0 ? ' active' : ''}"></div>`).join('')}</div>`
+    : '';
+  const media = photos.length
+    ? `<img class="card-photo" id="cardPhoto_${car.id}" src="${photoUrl(photos[0])}" alt="${esc(car.make)} ${esc(car.model)}" loading="eager">`
+    : `<div class="card-emoji-fallback"><span>${esc(car.emoji || '🚗')}</span><small>No photos yet</small></div>`;
 
-  if (photos.length) {
-    const dotsHtml = photos.length > 1
-      ? `<div class="photo-dots">${photos.map((_, i) =>
-          `<div class="photo-dot${i === 0 ? ' active' : ''}"></div>`).join('')}</div>`
-      : '';
-    card.innerHTML = `
-      <img class="card-photo" id="cardPhoto_${car.id}" src="${photoUrl(photos[0])}" alt="${esc(car.make)} ${esc(car.model)}" loading="eager">
-      <div class="card-gradient"></div>
+  card.innerHTML = `
+    <div class="card-media">
+      ${media}
       ${distanceBadge}
       ${dotsHtml}
-      <div class="card-tap-hint">Tap for details</div>
-      <div class="card-overlay">
-        <div class="card-overlay-year">${car.year} · ${esc(car.make)}</div>
-        <div class="card-overlay-name">${esc(car.model)}</div>
-        <div class="card-overlay-row">
-          <div class="card-overlay-price">${priceStr}</div>
-          <div class="card-overlay-loc">📍 ${esc(car.owner_location || '—')}</div>
-        </div>
+      <div class="card-tap-hint">Details</div>
+      <div class="vote-label like" id="likeLabel_${car.id}">Want it</div>
+      <div class="vote-label nope" id="nopeLabel_${car.id}">Pass</div>
+    </div>
+    <div class="data-plate">
+      <div class="plate-title">
+        <div class="plate-make">${car.year} ${esc(car.make)}</div>
+        <div class="plate-model">${esc(car.model)}</div>
       </div>
-      <div class="vote-label like" id="likeLabel_${car.id}">LIKE</div>
-      <div class="vote-label nope" id="nopeLabel_${car.id}">NOPE</div>
-    `;
-  } else {
-    card.innerHTML = `
-      <div class="card-emoji-fallback">${esc(car.emoji || '🚗')}</div>
-      <div class="card-gradient"></div>
-      ${distanceBadge}
-      <div class="card-tap-hint">Tap for details</div>
-      <div class="card-overlay">
-        <div class="card-overlay-year">${car.year} · ${esc(car.make)}</div>
-        <div class="card-overlay-name">${esc(car.model)}</div>
-        <div class="card-overlay-row">
-          <div class="card-overlay-price">${priceStr}</div>
-          <div class="card-overlay-loc">📍 ${esc(car.owner_location || '—')}</div>
-        </div>
-      </div>
-      <div class="vote-label like" id="likeLabel_${car.id}">LIKE</div>
-      <div class="vote-label nope" id="nopeLabel_${car.id}">NOPE</div>
-    `;
-  }
+      <dl class="plate-grid">
+        <div><dt>Asking</dt><dd>${priceStr}</dd></div>
+        <div><dt>Miles</dt><dd>${milesStr}</dd></div>
+        <div><dt>Condition</dt><dd>${esc(car.condition || '—')}</dd></div>
+        <div><dt>Deal</dt><dd>${dealStr}</dd></div>
+      </dl>
+      <div class="plate-foot">${esc(car.owner_location || 'Location not set')}${car.is_dealer ? ' · Dealer' : ''}</div>
+    </div>
+  `;
 
   if (stackPos === 0) {
     setupDrag(card, car, photos);
@@ -1967,11 +2172,11 @@ function openDetail(car, photos) {
 
   // Chips
   const mileStr  = (car.mileage || 0).toLocaleString() + ' mi';
-  const typeLabel = car.listing_type === 'trade' ? 'Trade Only' : car.listing_type === 'sale' ? 'For Sale' : 'Trade or Sell';
+  const typeLabel = car.listing_type === 'trade' ? 'Trade only' : car.listing_type === 'sale' ? 'For sale' : 'Trade or sale';
   const typeClass = car.listing_type === 'trade' ? 'gold' : car.listing_type === 'sale' ? 'green' : 'red';
   document.getElementById('detailChips').innerHTML = `
-    <span class="detail-chip">📏 ${mileStr}</span>
-    <span class="detail-chip green">⭐ ${esc(car.condition || '—')}</span>
+    <span class="detail-chip">${mileStr}</span>
+    <span class="detail-chip">${esc(car.condition || '—')}</span>
     <span class="detail-chip ${typeClass}">${typeLabel}</span>
   `;
 
@@ -2156,7 +2361,7 @@ async function doSwipe(action, intent = 'buy') {
 function showMatchToast(car, matchedUser) {
   document.getElementById('toastMyEmoji').textContent = '🚗';
   document.getElementById('toastTheirEmoji').textContent = car.emoji || '🚗';
-  document.getElementById('toastSub').textContent = `You're connected with ${matchedUser}. Send a message to seal the deal.`;
+  document.getElementById('toastSub').textContent = `You're connected with ${matchedUser} about the ${car.year} ${car.make} ${car.model}. Message them to work out the deal.`;
 
   document.getElementById('toastMessageBtn').onclick = () => {
     closeMatchToast();
@@ -2272,7 +2477,7 @@ async function loadMatches() {
   }
 
   const totalUnread = matchesList.reduce((s, m) => s + (m.unread_count || 0), 0);
-  document.getElementById('matchCount').textContent = matchesList.length + ' matches';
+  document.getElementById('matchCount').textContent = matchesList.length + (matchesList.length === 1 ? ' open deal' : ' open deals');
   const badge = document.getElementById('navBadge');
   if (totalUnread > 0) { badge.textContent = totalUnread; badge.style.display = 'flex'; }
   else { badge.style.display = 'none'; }
@@ -2280,9 +2485,8 @@ async function loadMatches() {
   if (!matchesList.length) {
     list.innerHTML = `
       <div class="no-matches">
-        <div class="big-icon">💬</div>
-        <h3>No matches yet</h3>
-        <p style="font-size:14px;line-height:1.6">Keep swiping! When someone likes your car back, they'll appear here.</p>
+        <h3>No open deals yet</h3>
+        <p style="font-size:14px;line-height:1.6">Tap "I want it" on a car. Buyers connect with the seller right away; trades open once the owner wants one of your cars too.</p>
       </div>`;
     return;
   }
@@ -2290,10 +2494,11 @@ async function loadMatches() {
   list.innerHTML = matchesList.map(m => {
     // Build intent text
     let intentText = '';
-    if (m.my_intent) {
-      const intentIcon = m.my_intent === 'trade' ? '🔄' : '💰';
-      const intentLabel = m.my_intent === 'trade' ? 'Trade' : 'Buy';
-      intentText = `<span style="font-size:11px;color:var(--muted);margin-left:6px">${intentIcon} Want to ${intentLabel}</span>`;
+    const intentWord = m.my_intent
+      ? (m.my_intent === 'trade' ? 'You offered a trade' : 'You want to buy')
+      : m.their_intent ? (m.their_intent === 'trade' ? 'They offered a trade' : 'They want to buy') : '';
+    if (intentWord) {
+      intentText = `<span class="deal-kind">${intentWord}</span>`;
     }
     
     return `

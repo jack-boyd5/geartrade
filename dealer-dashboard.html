@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GearTrade Dealer Dashboard</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🚗</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700;800&family=Saira+Stencil+One&display=swap" rel="stylesheet">
 <style>
 :root {
   --bg: #0a0a0a;
@@ -1013,6 +1016,32 @@ textarea.form-input {
 }
 
 
+
+/* ═══ INDUSTRIAL THEME (matches the main app) ═══ */
+:root {
+  --bg: #1D2125;
+  --surface: #262B30;
+  --surface2: #2C3237;
+  --border: #3A4147;
+  --text: #ECE7DF;
+  --text-muted: #9BA2A9;
+  --accent: #E9A21A;
+  --accent-dim: rgba(233,162,26,0.14);
+  --success: #E9A21A;
+  --warning: #E9A21A;
+  --font-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --font-body: 'Barlow', system-ui, sans-serif;
+}
+body { font-size: 15px; font-feature-settings: "tnum" 1; }
+:where(*):not(.spinner) { border-radius: 3px !important; }
+.logo { font-family: 'Saira Stencil One', var(--font-display); font-weight: 400; letter-spacing: 0.02em; }
+.logo span { color: inherit; }
+.auth-logo { font-family: 'Saira Stencil One', var(--font-display); font-weight: 400; }
+.auth-logo span { color: inherit; }
+.btn-primary, button.btn-primary { color: #1D1A12 !important; box-shadow: inset 0 -3px 0 rgba(0,0,0,0.25); }
+h1, h2, h3, .stat-value, .section-title, .auth-title { font-family: var(--font-display); }
+.topbar { border-bottom-width: 2px; }
+*:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>
 </head>
 <body>
@@ -2059,7 +2088,7 @@ async function confirmIntent(intent) {
     });
     
     if (result.match) {
-      alert(`🎉 It's a match with ${result.matched_user}!`);
+      alert(`Deal opened with ${result.matched_user}. Message them from Deals.`);
       await loadMatchesData(); // Refresh matches
     }
     
