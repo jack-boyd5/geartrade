@@ -32,7 +32,7 @@ def check(cond, label, extra=""):
 
 def signup(c, name, **kw):
     r = c.post(f"{API}/auth/signup", json={
-        "username": name, "email": f"{name}@example.com", "password": "testpass123", **kw})
+        "username": name, "email": f"{name}@example.com", "password": "testpass123", "accept_terms": True, **kw})
     check(r.status_code == 200, f"signup {name}", r.text)
     return r.json()
 
@@ -49,16 +49,16 @@ async def main():
         check("Dealer Dashboard" in c.get(BASE + "/dealer").text, "dealer page served")
 
         # validation
-        r = c.post(f"{API}/auth/signup", json={"username": "<b>x</b>", "email": "a@example.com", "password": "testpass123"})
+        r = c.post(f"{API}/auth/signup", json={"username": "<b>x</b>", "email": "a@example.com", "password": "testpass123", "accept_terms": True})
         check(r.status_code == 422, "rejects HTML in username")
-        r = c.post(f"{API}/auth/signup", json={"username": f"short{tag}", "email": "b@example.com", "password": "123"})
+        r = c.post(f"{API}/auth/signup", json={"username": f"short{tag}", "email": "b@example.com", "password": "123", "accept_terms": True})
         check(r.status_code == 422, "rejects short password")
 
         a = signup(c, f"alice_{tag}", location="Columbus, OH", latitude=39.96, longitude=-83.0)
         b = signup(c, f"bob_{tag}", location="Cincinnati, OH", latitude=39.10, longitude=-84.51)
         buyer = signup(c, f"buyer_{tag}")
         dealer = signup(c, f"dealer_{tag}", account_type="dealer")
-        r = c.post(f"{API}/auth/signup", json={"username": f"alice_{tag}", "email": "x@example.com", "password": "testpass123"})
+        r = c.post(f"{API}/auth/signup", json={"username": f"alice_{tag}", "email": "x@example.com", "password": "testpass123", "accept_terms": True})
         check(r.status_code == 400, "duplicate username refused")
 
         r = c.post(f"{API}/auth/login", json={"username": f"alice_{tag}", "password": "testpass123"})
@@ -91,6 +91,7 @@ async def main():
         mine = [x for x in deck if x["id"] == a_car]
         check(mine and mine[0]["photos"] == [photo], "marketplace shows car with photo")
         check(mine[0]["distance_miles"] is not None and mine[0]["distance_miles"] < 150, "distance computed")
+        check("owner_latitude" not in mine[0] and "owner_longitude" not in mine[0], "owner coordinates not exposed")
         check(all(x["owner_id"] != b["user_id"] for x in deck), "own cars not in deck")
         near = c.get(f"{API}/cars/marketplace?max_distance=50", headers=B).json()["cars"]
         check(all(x["id"] != a_car for x in near), "distance filter excludes far car")
@@ -153,8 +154,63 @@ async def main():
         s = c.get(f"{API}/stats", headers=A).json()
         check(s["matches"] == 2 and s["likes_received"] == 2, "stats", str(s))
         check(c.delete(f"{API}/cars/{b_car}", headers=B).status_code == 200, "delete car")
-        check(c.post(f"{API}/auth/logout", headers=A).status_code == 200, "logout")
-        check(c.get(f"{API}/auth/me", headers=A).status_code == 401, "token invalid after logout")
+        # ---- store-required safety features ----
+        for page in ("privacy", "terms", "support", "admin"):
+            check(c.get(f"{BASE}/{page}").status_code == 200, f"/{page} page served")
+        r = c.post(f"{API}/auth/signup", json={"username": f"noterms_{tag}", "email": f"nt{tag}@example.com", "password": "testpass123"})
+        check(r.status_code == 400, "signup requires accepting terms")
+        r = c.post(f"{API}/messages", json={"receiver_id": b["user_id"], "content": "you are a piece of shit"}, headers=A)
+        check(r.status_code == 400, "profanity filter blocks message")
+        check(c.post(f"{API}/messages", json={"receiver_id": b["user_id"], "content": "This thing is a badass build, hell yeah"}, headers=A).status_code == 200,
+              "mild car slang allowed")
+        check(c.post(f"{API}/cars", json={**car, "description": "fuck this car"}, headers=A).status_code == 400, "profanity filter blocks listing")
+        check(c.post(f"{API}/support", json={"email": "help@example.com", "message": "How do I list a car?"}).status_code == 200, "support form")
+        # report
+        msg_id = c.get(f"{API}/messages/{a['user_id']}", headers=B).json()["messages"][-1]["id"]
+        rr = c.post(f"{API}/reports", json={"target_type": "message", "target_id": msg_id, "reason": "Harassment or threats"}, headers=B)
+        check(rr.status_code == 200, "report a message")
+        check(c.post(f"{API}/reports", json={"target_type": "car", "target_id": a_car, "reason": "Scam or fake listing"}, headers=B).status_code == 200, "report a listing")
+        check(c.post(f"{API}/reports", json={"target_type": "user", "target_id": a["user_id"], "reason": "Spam"}, headers=B).status_code == 200, "report a user")
+        check(c.post(f"{API}/reports", json={"target_type": "car", "target_id": b_car, "reason": "Spam"}, headers=B).status_code in (400, 404), "can't report own content")
+        # block (buyer blocks alice)
+        check(c.post(f"{API}/blocks", json={"user_id": a["user_id"]}, headers=BUY).status_code == 200, "block user")
+        check(all(m["matched_user_id"] != a["user_id"] for m in c.get(f"{API}/matches", headers=BUY).json()["matches"]), "blocked user's deal hidden")
+        check(all(m["matched_user_id"] != buyer["user_id"] for m in c.get(f"{API}/matches", headers=A).json()["matches"]), "deal hidden for the blocked side too")
+        check(c.post(f"{API}/messages", json={"receiver_id": buyer["user_id"], "content": "hello?"}, headers=A).status_code == 403, "blocked user can't message")
+        check(all(x["owner_id"] != a["user_id"] for x in c.get(f"{API}/cars/marketplace?include_rejected=true", headers=BUY).json()["cars"]), "blocked user's cars hidden")
+        check(any(x["id"] == a["user_id"] for x in c.get(f"{API}/blocks", headers=BUY).json()["blocked"]), "blocked list")
+        check(c.delete(f"{API}/blocks/{a['user_id']}", headers=BUY).status_code == 200, "unblock")
+        check(any(m["matched_user_id"] == a["user_id"] for m in c.get(f"{API}/matches", headers=BUY).json()["matches"]), "deal back after unblock")
+        # admin (only when the server lists smoke_admin in ADMIN_USERNAMES)
+        check(c.get(f"{API}/admin/reports", headers=B).status_code == 403, "non-admin can't see reports")
+        adm = c.post(f"{API}/auth/login", json={"username": "smoke_admin", "password": "testpass123"})
+        if adm.status_code != 200:
+            adm = c.post(f"{API}/auth/signup", json={"username": "smoke_admin", "email": "smoke_admin@example.com", "password": "testpass123", "accept_terms": True})
+        ADM = auth(adm.json()["token"])
+        if c.get(f"{API}/auth/me", headers=ADM).json().get("is_admin"):
+            reps = c.get(f"{API}/admin/reports", headers=ADM).json()["reports"]
+            mine = [x for x in reps if x["reported_user_id"] == a["user_id"]]
+            check(len(mine) == 3 and any(x["target_type"] == "message" and "badass" in x["content"] for x in mine), "admin sees reports with content")
+            rid = next(x["id"] for x in mine if x["target_type"] == "message")
+            check(c.post(f"{API}/admin/reports/{rid}/resolve", json={"action": "delete_message"}, headers=ADM).status_code == 200, "admin deletes message")
+            check(all(m["id"] != msg_id for m in c.get(f"{API}/messages/{a['user_id']}", headers=B).json()["messages"]), "deleted message gone")
+            check(any(x["email"] == "help@example.com" for x in c.get(f"{API}/admin/support", headers=ADM).json()["requests"]), "admin sees support request")
+            rid = next(x["id"] for x in mine if x["target_type"] == "user")
+            check(c.post(f"{API}/admin/reports/{rid}/resolve", json={"action": "suspend_user"}, headers=ADM).status_code == 200, "admin suspends user")
+            check(c.get(f"{API}/auth/me", headers=A).status_code == 401, "suspended user signed out")
+            check(c.post(f"{API}/auth/login", json={"username": f"alice_{tag}", "password": "testpass123"}).status_code == 403, "suspended user can't log in")
+            check(all(x["owner_id"] != a["user_id"] for x in c.get(f"{API}/cars/marketplace?include_rejected=true", headers=BUY).json()["cars"]), "suspended user's cars hidden")
+            check(len(c.get(f"{API}/admin/reports", headers=ADM).json()["reports"]) == len(reps) - 3, "resolving closes related reports")
+        else:
+            print("skip  admin checks (smoke_admin is not in ADMIN_USERNAMES on this server)")
+        # account deletion (bob)
+        check(c.request("DELETE", f"{API}/auth/me", json={"password": "wrong"}, headers=B).status_code == 401, "delete needs correct password")
+        check(c.request("DELETE", f"{API}/auth/me", json={"password": "testpass123"}, headers=B).status_code == 200, "delete account")
+        check(c.post(f"{API}/auth/login", json={"username": f"bob_{tag}", "password": "testpass123"}).status_code == 401, "deleted account can't log in")
+        check(c.get(f"{API}/users/bob_{tag}", headers=BUY).status_code == 404, "deleted profile gone")
+
+        check(c.post(f"{API}/auth/logout", headers=BUY).status_code == 200, "logout")
+        check(c.get(f"{API}/auth/me", headers=BUY).status_code == 401, "token invalid after logout")
 
     print(f"\nAll {passed} checks passed against {BASE}")
 
